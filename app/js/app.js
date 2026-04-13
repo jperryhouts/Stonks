@@ -68,6 +68,14 @@ async function fetchJSON(url) {
 // ETag captured from the last GET of retirement.json; sent as If-Match on writes.
 var retirementEtag = null;
 
+// ETag captured from the last GET of trades.json; nulled after writes so the
+// next auto-refresh fetches unconditionally (trades POST doesn't return an etag).
+var tradesEtag = null;
+
+// ETag captured from the last GET of market.json; used for conditional refresh checks.
+var marketEtag = null;
+var lastMarketLoadTime = null;
+
 async function fetchRetirementData() {
   if (isDemo()) {
     try { return await fetchJSON("data/retirement.json"); } catch (e) { return null; }
@@ -80,6 +88,28 @@ async function fetchRetirementData() {
   } catch (e) {
     return null;
   }
+}
+
+async function fetchTradesData() {
+  if (isDemo()) {
+    try { return await fetchJSON("data/trades.json"); } catch (e) { return []; }
+  }
+  try {
+    var res = await fetch("data/trades.json");
+    if (!res.ok) return [];
+    tradesEtag = res.headers.get("etag");
+    return await res.json();
+  } catch (e) {
+    return [];
+  }
+}
+
+async function fetchMarketData() {
+  var res = await fetch("data/market.json");
+  if (!res.ok) throw new Error("Failed to fetch data/market.json: " + res.status);
+  marketEtag = res.headers.get("etag");
+  lastMarketLoadTime = Date.now();
+  return res.json();
 }
 
 // Config parser — loaded from js/config.js via Portfolio namespace
@@ -497,6 +527,11 @@ function _histShowPopup(td, text) {
 // ---------------------------------------------------------------------------
 
 var _histEditDlg = null;
+// _histEditState captures a reference to the module-level `retirement` object at
+// dialog-open time.  The auto-refresh path (performRefresh) must NOT reassign
+// `retirement` while _histEditState !== null — otherwise the dialog's save would
+// operate on a detached object and could overwrite fresher server data.
+// The hasDirtyEdits() guard in performRefresh preserves this invariant.
 var _histEditState = null; // { date, account, retirement, rebuildAll }
 
 function _histGetEditDialog() {
@@ -2496,6 +2531,7 @@ function buildTradesPanel(trades, marketTickers, onSave) {
           status.textContent = result.error;
           status.style.color = "#dc2626";
         } else {
+          tradesEtag = null; // server wrote a new file; force unconditional GET on next refresh
           status.textContent = "Saved (" + result.rows + " rows)";
           status.style.color = "#16a34a";
           list.querySelectorAll(".trade-row").forEach(function (r) { r.classList.remove("trade-dirty"); });
@@ -2536,6 +2572,98 @@ function showBanner(items) {
 }
 
 // ---------------------------------------------------------------------------
+// performRefresh — module-scope, injectable deps for testability
+// ---------------------------------------------------------------------------
+//
+// Conditionally re-fetches market, retirement, and trades data (conditional
+// GETs using ETags when available).  Market is the gate: if it hasn't changed
+// the function returns { changed: false } and callers skip the UI rebuild.
+// Retirement and trades are best-effort: a fetch failure leaves the existing
+// in-memory value intact without aborting the market refresh.
+//
+// All mutable state is passed in/out via `state` so the function can be
+// unit-tested without DOM setup.  The hasDirtyEdits() predicate is also
+// injected so tests can simulate in-flight edits.
+//
+// IMPORTANT: retirement data and its etag are committed together (or both
+// skipped).  Splitting them would let a subsequent save send a fresh If-Match
+// with stale data, silently overwriting newer server state.
+async function performRefresh(fetchImpl, nowFn, state, minIntervalMs, hasDirtyEdits) {
+  if (!state.marketEtag) return { changed: false };
+  if (state.lastMarketLoadTime &&
+      (nowFn() - state.lastMarketLoadTime) < minIntervalMs) {
+    return { changed: false };
+  }
+
+  function condFetch(url, etag) {
+    if (!etag) return Promise.resolve(null);
+    return fetchImpl(url, { headers: { "If-None-Match": etag } })
+      .catch(function () { return null; }); // best-effort: network errors don't abort market refresh
+  }
+
+  var responses = await Promise.all([
+    fetchImpl("data/market.json", { headers: { "If-None-Match": state.marketEtag } })
+      .catch(function () { return null; }),
+    condFetch("data/retirement.json", state.retirementEtag),
+    condFetch("data/trades.json", state.tradesEtag),
+  ]);
+  state.lastMarketLoadTime = nowFn();
+
+  var marketRes = responses[0];
+  if (!marketRes || marketRes.status === 304 || !marketRes.ok) {
+    return { changed: false };
+  }
+
+  var newMarketEtag = marketRes.headers.get("etag");
+  var newMarket = await marketRes.json();
+
+  // Parse retirement and trades responses (best-effort).  Collect each as a
+  // candidate {data, etag} rather than mutating state immediately, so we can
+  // apply the dirty-edit guard atomically below.
+  var retirementCandidate = null;
+  var retirementRes = responses[1];
+  if (retirementRes && retirementRes.status === 200 && retirementRes.ok) {
+    try {
+      retirementCandidate = {
+        data: await retirementRes.json(),
+        etag: retirementRes.headers.get("etag"),
+      };
+    } catch (e) { /* ignore parse errors; keep existing in-memory value */ }
+  }
+
+  var tradesCandidate = null;
+  var tradesRes = responses[2];
+  if (tradesRes && tradesRes.status === 200 && tradesRes.ok) {
+    try {
+      tradesCandidate = {
+        data: await tradesRes.json(),
+        etag: tradesRes.headers.get("etag"),
+      };
+    } catch (e) { /* ignore parse errors; keep existing in-memory value */ }
+  }
+
+  // Always commit market.
+  state.market = newMarket;
+  state.marketEtag = newMarketEtag;
+
+  // Only commit retirement/trades (and their etags) when no edits are in
+  // flight.  Skipping the etag along with the data prevents a save-after-
+  // refresh from sending a new If-Match with the old in-memory data.
+  if (!hasDirtyEdits()) {
+    if (retirementCandidate) {
+      state.retirement = retirementCandidate.data;
+      state.retirementEtag = retirementCandidate.etag;
+    }
+    if (tradesCandidate) {
+      state.trades = tradesCandidate.data;
+      state.tradesEtag = tradesCandidate.etag;
+    }
+  }
+
+  return { changed: true };
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 
@@ -2549,8 +2677,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   try {
     var results = await Promise.all([
       loadConfig(),
-      fetchJSON("data/trades.json"),
-      fetchJSON("data/market.json"),
+      fetchTradesData(),
+      fetchMarketData(),
       fetchRetirementData(),
       fetchJSON("data/assets.json").catch(function () { return null; }),
     ]);
@@ -2631,8 +2759,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   function rebuildAll() {
     Promise.all([
-      fetchJSON("data/trades.json"),
-      fetchJSON("data/market.json"),
+      fetchTradesData(),
+      fetchMarketData(),
       fetchRetirementData(),
       fetchJSON("data/assets.json").catch(function () { return null; }),
     ])
@@ -2674,8 +2802,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     ? Object.keys(market[0]).filter(function (k) { return k !== "timestamp"; })
     : [];
 
-  if (market.length > 0) {
-    var lastTs = market[market.length - 1].timestamp; // "YYYY-MM-DD HH:MM"
+  function updateLastFetchedDisplay(mkt) {
+    if (!mkt || mkt.length === 0) return;
+    var lastTs = mkt[mkt.length - 1].timestamp; // "YYYY-MM-DD HH:MM"
     var tsParts = lastTs.split(" ");
     var dateParts = tsParts[0].split("-");
     var timeParts = (tsParts[1] || "").split(":");
@@ -2687,6 +2816,90 @@ document.addEventListener("DOMContentLoaded", async function () {
       parseInt(dateParts[2], 10) + ", " + h12 + ":" + m + "\u202f" + ampm + " ET";
     document.getElementById("detail-fetched").textContent = "Fetched " + fetchedLabel;
   }
+
+  updateLastFetchedDisplay(market);
+
+  // How often the setInterval timer fires a staleness check (ms).
+  var MARKET_REFRESH_INTERVAL_MS = 60000;
+  // Minimum elapsed time before performRefresh will actually hit the network.
+  // Must be less than MARKET_REFRESH_INTERVAL_MS so the interval always clears
+  // it even with timer jitter — if both values were equal a few-ms early fire
+  // would skip the check and push the effective poll rate to 2 minutes.
+  var MARKET_REFRESH_DEBOUNCE_MS = 55000;
+
+  function hasDirtyEdits() {
+    if (document.querySelectorAll(".trade-row.trade-dirty").length > 0) return true;
+    if (_histEditState !== null) return true;
+    return false;
+  }
+
+  // Silently re-fetch market, retirement, and trades data when the user
+  // returns to the tab.  Uses conditional GETs (If-None-Match) so unchanged
+  // files return 304 with no body — essentially free.  Only rebuilds views
+  // when market data has actually changed; skips the history panel when
+  // edits are in-flight (same guard also prevents retirement/trades being
+  // overwritten mid-edit — see performRefresh).
+  function refreshMarketData() {
+    var refreshState = {
+      market: market, trades: trades, retirement: retirement,
+      marketEtag: marketEtag, tradesEtag: tradesEtag, retirementEtag: retirementEtag,
+      lastMarketLoadTime: lastMarketLoadTime,
+    };
+
+    performRefresh(fetch, Date.now, refreshState, MARKET_REFRESH_DEBOUNCE_MS, hasDirtyEdits)
+      .then(function (result) {
+        // Copy mutable timing/etag state back unconditionally; data fields only
+        // when performRefresh decided to commit them.
+        lastMarketLoadTime = refreshState.lastMarketLoadTime;
+        marketEtag = refreshState.marketEtag;
+        retirementEtag = refreshState.retirementEtag;
+        tradesEtag = refreshState.tradesEtag;
+        market = refreshState.market;
+        retirement = refreshState.retirement;
+        trades = refreshState.trades;
+
+        if (!result.changed) return;
+
+        fullData = processData(trades, market);
+        if (!fullData) fullData = { symbols: [], chartData: [], yMax: 1 };
+        mergeRetirement(fullData, retirement, market);
+        mergeAssets(fullData, assets, market);
+        applySymbolOrder(fullData, SYMBOL_ORDER);
+        gainsData = computeGains(trades || [], market || []);
+
+        if (fullData.chartData.length < 2) return;
+        state.data = filterData(fullData, select.value);
+
+        drawChart(chartRef, state.data, null);
+        updateTitle();
+        updateDetail(state.data, state.data.chartData.length - 1);
+        buildGainsPanel(gainsData, fullData, trades, retirement, assets);
+        buildAllocationPanel(fullData, EXPOSURE_MAP, REBALANCING_CONFIG, EXPOSURE_DISPLAY);
+        updateLastFetchedDisplay(market);
+
+        // Only rebuild the history panel if no edits are in-flight.
+        if (!hasDirtyEdits()) {
+          var tickers = market.length > 0
+            ? Object.keys(market[0]).filter(function (k) { return k !== "timestamp"; })
+            : [];
+          document.getElementById("panel-history").innerHTML = "";
+          buildHistoryTable(fullData, retirement, rebuildAll, trades, tickers);
+        }
+      })
+      .catch(function () {}); // network offline — silently ignore
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refreshMarketData();
+  });
+
+  // Also poll while the tab is actively visible — catches the case where the
+  // user has the app open on a second monitor and never switches away.
+  // The rate-limit guard in performRefresh prevents double-firing if the
+  // visibilitychange trigger already ran within the same window.
+  setInterval(function () {
+    if (!document.hidden) refreshMarketData();
+  }, MARKET_REFRESH_INTERVAL_MS);
 
   // Defer canvas setup to rAF so clientWidth is read after layout is complete.
   requestAnimationFrame(function () {
@@ -2745,3 +2958,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     resizeTimer = setTimeout(resizeChart, 150);
   });
 });
+
+// Node.js test hook — not used in browser builds.
+if (typeof module !== "undefined") {
+  module.exports = { isDemo: isDemo, fetchJSON: fetchJSON, fetchMarketData: fetchMarketData, fetchTradesData: fetchTradesData, performRefresh: performRefresh };
+}

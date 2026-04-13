@@ -5,3 +5,4 @@ docs/plans/
 scratch/
 __pycache__/
 out/
+.sandbox/
