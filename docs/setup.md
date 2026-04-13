@@ -10,6 +10,10 @@ This walks you through setting up the app with your own portfolio data.
 
 Both paths use the same data files — you can start local and switch to Docker later.
 
+## Try the live demo
+
+A static demo is automatically built and deployed to GitHub Pages on every push to `main`. It loads the `demo-data/` portfolio into your browser's localStorage so you can explore the full interface — editing trades, config, retirement accounts, and assets — without touching a server. Changes are stored locally only. A **Reset Demo** button restores the original data. The live URL is shown in the repository's **About** section on GitHub (Settings → Pages after the first deploy).
+
 ## Start the app with demo data
 
 The repo ships with demo data in `demo-data/`. Copy it to get a working app immediately:

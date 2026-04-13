@@ -38,19 +38,40 @@ var fmtDateLong = Portfolio.fmtDateLong;
 var fmtShares = Portfolio.fmtShares;
 
 // ---------------------------------------------------------------------------
+// Demo mode helper
+// ---------------------------------------------------------------------------
+
+// Returns true when running as the static GitHub Pages demo.
+// static.js sets window.DEMO_MODE = true before this file loads.
+function isDemo() {
+  return typeof DEMO_MODE !== "undefined" && DEMO_MODE;
+}
+
+// ---------------------------------------------------------------------------
 // Data loading
 // ---------------------------------------------------------------------------
 
 async function fetchJSON(url) {
+  if (isDemo()) {
+    var cached = demoGet(url);
+    if (cached !== null) return cached;
+  }
   var res = await fetch(url);
   if (!res.ok) throw new Error("Failed to fetch " + url + ": " + res.status);
-  return res.json();
+  var data = await res.json();
+  if (isDemo()) {
+    demoSet(url, data); // no-op for unmapped URLs (e.g. market.json is always fetched fresh)
+  }
+  return data;
 }
 
 // ETag captured from the last GET of retirement.json; sent as If-Match on writes.
 var retirementEtag = null;
 
 async function fetchRetirementData() {
+  if (isDemo()) {
+    try { return await fetchJSON("data/retirement.json"); } catch (e) { return null; }
+  }
   try {
     var res = await fetch("data/retirement.json");
     if (!res.ok) return null;
@@ -633,6 +654,12 @@ function _histEditDelete() {
 
 function _histEditPost(state) {
   var payload = { accounts: state.retirement.accounts, values: state.retirement.values, contributions: state.retirement.contributions };
+  if (isDemo()) {
+    demoSet("data/retirement.json", payload);
+    _histEditHide();
+    if (state.rebuildAll) state.rebuildAll();
+    return;
+  }
   var headers = { "Content-Type": "application/json" };
   if (retirementEtag) headers["If-Match"] = retirementEtag;
   var dlg = _histEditDlg;
@@ -2045,6 +2072,17 @@ function buildContributionsPanel(retirement, onSave) {
       contributions: merged,
     };
 
+    if (isDemo()) {
+      demoSet("data/retirement.json", payload);
+      allContribs = merged;
+      status.textContent = "Saved " + updatedContribs.length + " contribution" + (updatedContribs.length === 1 ? "" : "s") + ".";
+      status.style.color = "#16a34a";
+      list.querySelectorAll(".trade-row").forEach(function (r) { r.classList.remove("trade-dirty"); });
+      updateSaveBtn();
+      if (onSave) onSave();
+      return;
+    }
+
     status.textContent = "Saving...";
     status.style.color = "#666";
     saveBtn.disabled = true;
@@ -2431,6 +2469,17 @@ function buildTradesPanel(trades, marketTickers, onSave) {
       });
     }
 
+    if (isDemo()) {
+      demoSet("data/trades.json", data);
+      saveBtn.disabled = false;
+      status.textContent = "Saved (" + data.length + " rows)";
+      status.style.color = "#16a34a";
+      list.querySelectorAll(".trade-row").forEach(function (r) { r.classList.remove("trade-dirty"); });
+      updateSaveBtn();
+      if (onSave) onSave();
+      return;
+    }
+
     status.textContent = "Saving...";
     status.style.color = "#666";
     saveBtn.disabled = true;
@@ -2491,6 +2540,11 @@ function showBanner(items) {
 // ---------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", async function () {
+  if (isDemo()) {
+    var _demoBannerEl = demoBanner();
+    demoCheckVersion(_demoBannerEl).catch(function () {}); // fire-and-forget; errors already caught internally
+  }
+
   var trades, market, retirement, assets;
   try {
     var results = await Promise.all([
@@ -2565,11 +2619,13 @@ document.addEventListener("DOMContentLoaded", async function () {
         );
       }
       if (target === "chart") resizeChart();
-      fetch("/api/log", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tab: target }),
-      }).catch(function () {});
+      if (!isDemo()) {
+        fetch("/api/log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tab: target }),
+        }).catch(function () {});
+      }
     });
   }
 

@@ -387,15 +387,38 @@
         }
 
         function loadPane() {
+          if (isDemo()) {
+            var rawStored = demoGetRaw(subtab.dataUrl);
+            if (rawStored !== null) {
+              if (subtab.mode === "raw") {
+                textarea.value = rawStored;
+              } else {
+                try { textarea.value = JSON.stringify(JSON.parse(rawStored), null, 2); }
+                catch (e) { textarea.value = rawStored; }
+              }
+              state.loaded = true;
+              return;
+            }
+          }
           fetch(subtab.dataUrl)
             .then(function (r) {
               if (!r.ok) throw new Error("HTTP " + r.status);
-              state.etag = r.headers.get("etag");
+              if (!isDemo()) {
+                state.etag = r.headers.get("etag");
+              }
               return r.text();
             })
             .then(function (text) {
               textarea.value = text;
               state.loaded = true;
+              if (isDemo()) {
+                // Seed localStorage from static file so subsequent loads skip the network.
+                if (subtab.mode === "raw") {
+                  demoSet(subtab.dataUrl, text);
+                } else {
+                  try { demoSet(subtab.dataUrl, JSON.parse(text)); } catch (e) { console.warn("demo: failed to seed localStorage for", subtab.dataUrl, e); }
+                }
+              }
             })
             .catch(function (err) {
               textarea.value = "";
@@ -429,6 +452,15 @@
           } else {
             // "parsed" mode: POST the parsed object directly
             body = JSON.stringify(result.parsed);
+          }
+
+          if (isDemo()) {
+            demoSet(subtab.dataUrl, subtab.mode === "raw" ? result.rawText : result.parsed);
+            clearIssues();
+            successSpan.textContent = "Saved \u2014 data reloaded";
+            successSpan.style.display = "";
+            if (typeof reloadAllData === "function") reloadAllData();
+            return;
           }
 
           var saveHeaders = { "Content-Type": "application/json" };

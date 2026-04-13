@@ -1,0 +1,39 @@
+name: Deploy Static Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "demo-data/**"
+      - "utils/build-static-demo.js"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write       # deploy to GitHub Pages
+      id-token: write    # OIDC token for Pages deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run tests
+        run: node --test tests/
+
+      - name: Build static demo
+        run: node utils/build-static-demo.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./out
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
