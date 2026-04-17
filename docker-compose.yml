@@ -1,5 +1,6 @@
 services:
   web:
+    init: true
     build:
       context: .
       dockerfile: docker/web.Dockerfile
@@ -16,6 +17,7 @@ services:
     restart: unless-stopped
 
   fetcher:
+    init: true
     build:
       context: .
       dockerfile: docker/fetcher.Dockerfile
