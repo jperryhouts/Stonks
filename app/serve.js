@@ -564,6 +564,13 @@ function validateRetirement(body) {
 
 const server = http.createServer(async (req, res) => {
     const ip = getIP(req);
+
+    if (req.url === "/health" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("ok");
+        return;
+    }
+
     if (!await checkAuth(req, res, ip)) return;
 
     const url = new URL(req.url, `http://${req.headers.host}`);
