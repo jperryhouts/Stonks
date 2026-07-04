@@ -286,6 +286,52 @@ describe("computeReturns retirement account contributions", () => {
     );
   });
 
+  it("cash dividend has the same TWR effect as an equivalent sell (both are portfolio outflows)", () => {
+    // A cash dividend leaves the portfolio just like a sell of the same dollar
+    // amount — quantity/price differ (dividend: qty=1, price=amount) but the
+    // net cash flow on that date is identical, so TWR should match exactly.
+    const cd = linearChart(10000, 11000, 365);
+    const dividend = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "dividend" }];
+    const sellEquiv = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "sell" }];
+    const { twr: twrDividend } = computeReturns(cd, dividend, days(0), days(365));
+    const { twr: twrSell } = computeReturns(cd, sellEquiv, days(0), days(365));
+    assert.ok(twrDividend !== null && twrSell !== null);
+    assert.ok(
+      close(twrDividend, twrSell),
+      `dividend TWR (${twrDividend}) should equal equivalent sell TWR (${twrSell})`
+    );
+  });
+
+  it("cash dividend has the same XIRR effect as an equivalent sell", () => {
+    const cd = linearChart(10000, 11000, 365);
+    const dividend = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "dividend" }];
+    const sellEquiv = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "sell" }];
+    const { xirr: xirrDividend } = computeReturns(cd, dividend, days(0), days(365));
+    const { xirr: xirrSell } = computeReturns(cd, sellEquiv, days(0), days(365));
+    assert.ok(xirrDividend !== null && xirrSell !== null);
+    assert.ok(
+      close(xirrDividend, xirrSell),
+      `dividend XIRR (${xirrDividend}) should equal equivalent sell XIRR (${xirrSell})`
+    );
+  });
+
+  it("cash dividend increases XIRR relative to an equivalent drip (unlike drip, the cash left the portfolio)", () => {
+    // drip: organic reinvested income, skipped from XIRR (baseline).
+    // dividend: cash paid out to the investor — counted like a withdrawal,
+    // so XIRR should be higher than the drip baseline (same as the
+    // "withdrawal... increases XIRR" case above).
+    const cd = linearChart(10000, 11000, 365);
+    const drip = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "drip" }];
+    const dividend = [{ date: days(182), symbol: "VTI", price: "100", quantity: "1", type: "dividend" }];
+    const { xirr: xirrDrip } = computeReturns(cd, drip, days(0), days(365));
+    const { xirr: xirrDividend } = computeReturns(cd, dividend, days(0), days(365));
+    assert.ok(xirrDrip !== null && xirrDividend !== null);
+    assert.ok(
+      xirrDividend > xirrDrip,
+      `dividend XIRR (${xirrDividend}) should exceed drip XIRR (${xirrDrip})`
+    );
+  });
+
   it("XIRR does not double-count a contribution on the first chart date", () => {
     // Simulate a retirement account that starts from a $5k contribution on day 0,
     // grows 10% over 365 days. The contribution is baked into slice[0].total AND

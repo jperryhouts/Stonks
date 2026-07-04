@@ -147,6 +147,19 @@ describe("processData", () => {
     assert.equal(result.chartData[1].positions.VTI, 10.5);
     assert.equal(result.chartData[2].positions.VTI, 10.5);
   });
+
+  it("type:dividend (cash) leaves share count and value unchanged", () => {
+    const trades = [
+      { date: "2024-01-02", symbol: "VTI", price: "100", quantity: "10", type: "buy" },
+      { date: "2024-01-03", symbol: "VTI", price: "52", quantity: "1", type: "dividend" },
+    ];
+    const result = processData(trades, MARKET);
+    // Cash dividend adds no shares — position stays at 10 throughout.
+    assert.equal(result.chartData[0].positions.VTI, 10);
+    assert.equal(result.chartData[1].positions.VTI, 10);
+    assert.equal(result.chartData[2].positions.VTI, 10);
+    assert.equal(result.chartData[1].values.VTI, 10 * 105);
+  });
 });
 
 // ---------------------------------------------------------------------------

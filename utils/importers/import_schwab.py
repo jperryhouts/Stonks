@@ -77,6 +77,19 @@ def parse_schwab_data(data, source_label="<unknown>"):
                     "quantity": str(abs(float(clean_num(t["Quantity"])))),
                     "type": "sell",
                 })
+
+            elif "Dividend" in action:
+                # Cash dividend (not reinvested) — "Reinvest Shares" is handled
+                # separately above and never reaches this branch. Recorded with
+                # quantity 1 so price == the cash amount received.
+                trades.append({
+                    "date": iso(t["Date"]),
+                    "symbol": symbol,
+                    "price": str(round(float(clean_num(t["Amount"])), 6)),
+                    "quantity": "1",
+                    "type": "dividend",
+                    "note": "cash dividend",
+                })
             # Journaled Shares and everything else = skip
 
     elif "Transactions" in data:
@@ -125,7 +138,19 @@ def parse_schwab_data(data, source_label="<unknown>"):
                     "quantity": str(abs(qty)),
                     "type": "sell",
                 })
-            # Journal, Dividend, Check = skip
+
+            elif "Dividend" in action:
+                amount = t.get("Amount")
+                if amount:
+                    trades.append({
+                        "date": date,
+                        "symbol": symbol,
+                        "price": str(round(float(clean_num(amount)), 6)),
+                        "quantity": "1",
+                        "type": "dividend",
+                        "note": "cash dividend",
+                    })
+            # Journal, Check = skip
 
     else:
         print(f"Warning: unrecognized format in {source_label}", file=sys.stderr)

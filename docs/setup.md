@@ -319,10 +319,11 @@ The script writes converted trades to stdout, sorted in reverse chronological or
 - Buys → `type: "buy"`
 - Sells (including sell-to-cover for tax withholding) → `type: "sell"`
 - Dividend reinvestment → `type: "drip"` with note `"reinvested dividend"`
+- Cash dividends (not reinvested) → `type: "dividend"` with note `"cash dividend"`
 - RSU vests → `type: "buy"` with note indicating the grant ID
 - ESPP purchases → `type: "buy"` with note `"ESPP purchase"`
 
-Other transaction types (journal entries, dividends paid as cash, etc.) are skipped.
+Other transaction types (journal entries, etc.) are skipped.
 
 The script is intentionally simple — it's designed for a one-time historical import, not an ongoing sync. Review the output before merging to catch anything that needs manual adjustment.
 

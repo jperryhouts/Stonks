@@ -380,8 +380,8 @@ function validateTrades(arr) {
             !/^\d{4}-\d{2}-\d{2}$/.test(h.lotDate))
             return `Row ${i + 1}: invalid lotDate (expected YYYY-MM-DD)`;
         if (h.type !== undefined && h.type !== "" &&
-            h.type !== "buy" && h.type !== "sell" && h.type !== "donate" && h.type !== "drip")
-            return `Row ${i + 1}: invalid type (must be "buy", "sell", "donate", or "drip")`;
+            h.type !== "buy" && h.type !== "sell" && h.type !== "donate" && h.type !== "drip" && h.type !== "dividend")
+            return `Row ${i + 1}: invalid type (must be "buy", "sell", "donate", "drip", or "dividend")`;
     }
     return null;
 }

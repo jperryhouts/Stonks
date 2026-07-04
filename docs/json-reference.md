@@ -17,9 +17,9 @@ Source of truth for your transaction history. Top-level structure: an array of t
 |---|---|---|---|---|
 | `date` | string | yes | — | `YYYY-MM-DD` |
 | `symbol` | string | yes | — | Ticker symbol (uppercase) |
-| `price` | string | yes | — | Price per share; used for cost basis in the Performance tab |
-| `quantity` | string | yes | — | Share count; always positive — direction set by `type` |
-| `type` | string | no | `"buy"` | Transaction type: `"buy"`, `"sell"`, `"drip"`, or `"donate"` |
+| `price` | string | yes | — | Price per share; used for cost basis in the Performance tab. For `type: "dividend"`, holds the total cash amount received instead |
+| `quantity` | string | yes | — | Share count; always positive — direction set by `type`. Always `"1"` for `type: "dividend"` (no shares change hands) |
+| `type` | string | no | `"buy"` | Transaction type: `"buy"`, `"sell"`, `"drip"`, `"donate"`, or `"dividend"` |
 | `lotDate` | string | no | — | Sells only: `YYYY-MM-DD` of the purchase lot to match. FIFO order is used when omitted |
 | `note` | string | no | — | Free-text note shown in the Trades sub-tab; no effect on calculations |
 
@@ -29,8 +29,9 @@ Source of truth for your transaction history. Top-level structure: an array of t
 - `sell` — removes shares; FIFO lot matching unless `lotDate` specifies a particular purchase lot
 - `drip` — adds shares as organic income (dividend reinvestment); excluded from XIRR external-capital flows so it doesn't inflate return metrics
 - `donate` — removes shares; tracked separately in the Performance tab's Donations table
+- `dividend` — a cash dividend that was **not** reinvested; adds no shares and generates no capital gain, but counts as investor income in XIRR/TWR (same direction as a `sell`) and appears in the Performance tab's Dividend Income table alongside `drip` entries
 
-**Example showing all four types:**
+**Example showing all five types:**
 
 ```json
 [
@@ -38,6 +39,7 @@ Source of truth for your transaction history. Top-level structure: an array of t
   { "date": "2024-06-01", "symbol": "VTI",  "price": "265.00", "quantity": "5" },
   { "date": "2024-09-15", "symbol": "VTI",  "price": "280.00", "quantity": "3",    "type": "sell",   "lotDate": "2024-03-15" },
   { "date": "2024-09-20", "symbol": "VTI",  "price": "278.50", "quantity": "0.12", "type": "drip",   "note": "Q3 dividend" },
+  { "date": "2024-09-20", "symbol": "VXUS", "price": "41.20",  "quantity": "1",    "type": "dividend", "note": "Q3 dividend, cash" },
   { "date": "2024-12-01", "symbol": "VTI",  "price": "290.00", "quantity": "2",    "type": "donate" }
 ]
 ```

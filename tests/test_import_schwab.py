@@ -74,6 +74,22 @@ class TestParseSchwabBrokerage(unittest.TestCase):
         self.assertEqual(trades[0]["type"], "drip")
         self.assertEqual(trades[0]["note"], "reinvested dividend")
 
+    def test_dividend_produces_cash_dividend_trade(self):
+        trades = parse_schwab_data(self._data([self._tx("Dividend", amount="$52.00")]))
+        self.assertEqual(len(trades), 1)
+        self.assertEqual(trades[0]["type"], "dividend")
+        self.assertEqual(trades[0]["quantity"], "1")
+        self.assertAlmostEqual(float(trades[0]["price"]), 52.0, places=4)
+        self.assertEqual(trades[0]["note"], "cash dividend")
+
+    def test_qualified_dividend_produces_cash_dividend_trade(self):
+        # Schwab also uses variants like "Qualified Dividend" — any action
+        # containing "Dividend" (other than the already-handled "Reinvest
+        # Shares") should map to type:dividend.
+        trades = parse_schwab_data(self._data([self._tx("Qualified Dividend", amount="$18.30")]))
+        self.assertEqual(trades[0]["type"], "dividend")
+        self.assertAlmostEqual(float(trades[0]["price"]), 18.30, places=4)
+
     def test_journaled_shares_skipped(self):
         trades = parse_schwab_data(self._data([self._tx("Journaled Shares")]))
         self.assertEqual(trades, [])
@@ -158,6 +174,19 @@ class TestParseSchwabEquityAwards(unittest.TestCase):
         }
         trades = parse_schwab_data(self._data([tx]))
         self.assertAlmostEqual(float(trades[0]["price"]), 880.0, places=4)
+
+    def test_dividend_produces_cash_dividend_trade(self):
+        tx = {
+            "Action": "Dividend",
+            "Symbol": "NVDA",
+            "Date": "03/15/2024",
+            "Amount": "$14.50",
+        }
+        trades = parse_schwab_data(self._data([tx]))
+        self.assertEqual(len(trades), 1)
+        self.assertEqual(trades[0]["type"], "dividend")
+        self.assertEqual(trades[0]["quantity"], "1")
+        self.assertAlmostEqual(float(trades[0]["price"]), 14.50, places=4)
 
     def test_deposit_without_espp_description_skipped(self):
         tx = {

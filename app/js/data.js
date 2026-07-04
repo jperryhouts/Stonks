@@ -93,6 +93,8 @@
       var qty = parseFloat(h.quantity);
       if (h.type === "buy" || h.type === "drip") qty = Math.abs(qty);
       else if (h.type === "sell" || h.type === "donate") qty = -Math.abs(qty);
+      // Cash dividend: no shares change hands, position is unaffected.
+      else if (h.type === "dividend") qty = 0;
       if (!symbolSet[sym]) {
         symbolSet[sym] = true;
         symbols.push(sym);

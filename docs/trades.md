@@ -38,6 +38,11 @@ The `type` field determines the transaction type. Quantity is always positive �
 { "date": "2024-12-01", "symbol": "VTI", "price": "290.00", "quantity": "2", "type": "donate" }
 ```
 
+**Cash dividends** — `type: "dividend"` records a dividend paid out as cash rather than reinvested. Unlike DRIP, it doesn't add any shares — `quantity` is always `"1"` and `price` holds the cash amount received. It counts toward your return metrics (XIRR/TWR) as income, and appears alongside DRIP in the Performance tab's Dividend Income table:
+```json
+{ "date": "2024-09-20", "symbol": "VTI", "price": "52.00", "quantity": "1", "type": "dividend" }
+```
+
 You can also add a `note` field to any trade for your own reference — it's displayed in the Trades sub-tab but doesn't affect calculations.
 
 ## Wash Sales

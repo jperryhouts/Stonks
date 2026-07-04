@@ -153,6 +153,18 @@ describe("validateTrades", () => {
     );
   });
 
+  it("accepts type:dividend as a valid trade type", () => {
+    assert.equal(
+      validateTrades([{ date: "2024-01-02", symbol: "VTI", price: "52.00", quantity: "1", type: "dividend" }]),
+      null
+    );
+  });
+
+  it("rejects an unrecognized type", () => {
+    const err = validateTrades([{ date: "2024-01-02", symbol: "VTI", price: "100", quantity: "1", type: "split" }]);
+    assert.match(err, /Row 1.*invalid type/);
+  });
+
   it("reports correct row number for errors in later rows", () => {
     const trades = [
       { date: "2024-01-02", symbol: "VTI", price: "100", quantity: "10" },

@@ -502,6 +502,7 @@ main { line-height: 1.5; }
 .trade-summary:hover { background: #f5f5f5; }
 .trade-summary-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trade-row.trade-donate .trade-summary-text { color: #6b7280; }
+.trade-row.trade-dividend .trade-summary-text { color: #16a34a; }
 
 .trade-detail {
     padding: 0.6rem 0.75rem 0.6rem 0.75rem;

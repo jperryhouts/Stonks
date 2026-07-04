@@ -13,6 +13,7 @@
   { "date": "2025-06-13", "symbol": "NVDA", "price": "141.95", "quantity": "15",     "type": "sell", "lotDate": "2025-03-14", "note": "took profits" },
   { "date": "2025-06-15", "symbol": "NVDA", "price": "180.43", "quantity": "10",     "type": "donate", "note": "charitable gift" },
   { "date": "2025-06-16", "symbol": "VTI",  "price": "293.92", "quantity": "0.34",  "type": "drip", "note": "dividend reinvestment" },
+  { "date": "2025-06-20", "symbol": "VXUS", "price": "41.20",  "quantity": "1",     "type": "dividend", "note": "cash dividend" },
   { "date": "2025-07-15", "symbol": "VTI",  "price": "304.39", "quantity": "3.28" },
   { "date": "2025-07-15", "symbol": "VXUS", "price": "67.16",  "quantity": "14.89" },
   { "date": "2025-08-01", "symbol": "VTI",  "price": "265.00", "quantity": "7",    "type": "sell", "note": "trimming position" },

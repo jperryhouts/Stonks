@@ -1212,6 +1212,7 @@ function buildGainsPanel(gainsData, data, trades, retirement, assets) {
 
   var realized = gainsData.realized;
   var donated = gainsData.donated || [];
+  var dividends = gainsData.dividends || [];
   var unrealized = gainsData.unrealized;
   var summary = gainsData.summary;
 
@@ -1495,6 +1496,7 @@ function buildGainsPanel(gainsData, data, trades, retirement, assets) {
 
     var filteredRealized = realized.filter(inWindow);
     var filteredDonated = donated.filter(inWindow);
+    var filteredDividends = dividends.filter(inWindow);
 
     // Summary table (computed from filtered realized)
     var stFiltered = 0, ltFiltered = 0;
@@ -1688,6 +1690,82 @@ function buildGainsPanel(gainsData, data, trades, retirement, assets) {
       donationsSection.appendChild(dWrap);
     }
     realizedContent.appendChild(donationsSection);
+
+    // -- Dividend Income table --
+    // Includes both reinvested (DRIP) and cash dividends — the total earned
+    // from the position, regardless of whether it was reinvested.
+    var dividendsSection = document.createElement("div");
+    dividendsSection.className = "gains-section";
+    var dividendsTitle = document.createElement("h3");
+    dividendsTitle.className = "gains-section-title";
+    dividendsTitle.textContent = "Dividend Income";
+    dividendsSection.appendChild(dividendsTitle);
+
+    var totalDividends = 0, totalCashDividends = 0;
+    for (var dvi = 0; dvi < filteredDividends.length; dvi++) {
+      totalDividends += filteredDividends[dvi].amount;
+      if (!filteredDividends[dvi].reinvested) totalCashDividends += filteredDividends[dvi].amount;
+    }
+
+    var divStatTable = document.createElement("table");
+    divStatTable.className = "gains-stat-table";
+    var divStatBody = document.createElement("tbody");
+    [
+      ["Total dividends (" + winLabel + ")", totalDividends],
+      ["Cash (not reinvested)", totalCashDividends]
+    ].forEach(function (row) {
+      var tr = document.createElement("tr");
+      var labelTd = document.createElement("td");
+      labelTd.textContent = row[0];
+      tr.appendChild(labelTd);
+      tr.appendChild(makeCell(fmtDollar(row[1]), true, null));
+      divStatBody.appendChild(tr);
+    });
+    divStatTable.appendChild(divStatBody);
+    dividendsSection.appendChild(divStatTable);
+
+    if (filteredDividends.length === 0) {
+      var dividendsEmpty = document.createElement("p");
+      dividendsEmpty.className = "gains-empty";
+      dividendsEmpty.textContent = "No dividends recorded.";
+      dividendsSection.appendChild(dividendsEmpty);
+    } else {
+      var divTable = document.createElement("table");
+      divTable.className = "gains-table";
+
+      var divThead = document.createElement("thead");
+      var divHr = document.createElement("tr");
+      var divHeaders = ["Date", "Symbol", "Amount", "Type"];
+      for (var dvhi = 0; dvhi < divHeaders.length; dvhi++) {
+        var dvth = document.createElement("th");
+        dvth.textContent = divHeaders[dvhi];
+        if (dvhi === 2) dvth.className = "gains-num";
+        divHr.appendChild(dvth);
+      }
+      divThead.appendChild(divHr);
+      divTable.appendChild(divThead);
+
+      var sortedDividends = filteredDividends.slice().sort(function (a, b) {
+        return a.date > b.date ? -1 : a.date < b.date ? 1 : 0;
+      });
+
+      var divTbody = document.createElement("tbody");
+      for (var dvj = 0; dvj < sortedDividends.length; dvj++) {
+        var dv = sortedDividends[dvj];
+        var dvtr = document.createElement("tr");
+        dvtr.appendChild(makeCell(fmtDateLong(dv.date), false, null));
+        dvtr.appendChild(makeCell(dv.symbol, false, null));
+        dvtr.appendChild(makeCell(fmtDollar(dv.amount), true, null));
+        dvtr.appendChild(makeCell(dv.reinvested ? "Reinvested" : "Cash", false, null));
+        divTbody.appendChild(dvtr);
+      }
+      divTable.appendChild(divTbody);
+      var divWrap = document.createElement("div");
+      divWrap.className = "wide-table-scroll";
+      divWrap.appendChild(divTable);
+      dividendsSection.appendChild(divWrap);
+    }
+    realizedContent.appendChild(dividendsSection);
   }
 
   renderRealizedSections(GAINS_WINDOW);
@@ -2225,7 +2303,13 @@ function buildTradesPanel(trades, marketTickers, onSave) {
     var qty = parseFloat(vals.quantity);
     var price = parseFloat(vals.price);
     var parts = [vals.date || "—", typeLabel, vals.symbol || "—"];
-    if (!isNaN(qty) && qty !== 0) {
+    if (typeStr === "dividend") {
+      // Cash dividend: quantity is a fixed placeholder (always 1); the price
+      // field holds the cash amount received, so show it directly.
+      if (!isNaN(price) && price !== 0) {
+        parts.push("$" + price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+      }
+    } else if (!isNaN(qty) && qty !== 0) {
       parts.push(String(Math.abs(qty)));
       if (!isNaN(price) && price !== 0) {
         var total = Math.abs(qty) * price;
@@ -2317,6 +2401,7 @@ function buildTradesPanel(trades, marketTickers, onSave) {
       lbl.textContent = labelText;
       fieldDiv.appendChild(lbl);
       fieldDiv.appendChild(inputEl);
+      fieldDiv._label = lbl;
       return fieldDiv;
     }
 
@@ -2356,7 +2441,7 @@ function buildTradesPanel(trades, marketTickers, onSave) {
     var selectType = document.createElement("select");
     selectType.className = "trades-input";
     selectType.name = "type";
-    var typeOptions = [["buy", "Buy"], ["sell", "Sell"], ["donate", "Donate"], ["drip", "Drip"]];
+    var typeOptions = [["buy", "Buy"], ["sell", "Sell"], ["donate", "Donate"], ["drip", "Drip"], ["dividend", "Dividend"]];
     for (var oi = 0; oi < typeOptions.length; oi++) {
       var typeOpt = document.createElement("option");
       typeOpt.value = typeOptions[oi][0];
@@ -2364,11 +2449,6 @@ function buildTradesPanel(trades, marketTickers, onSave) {
       selectType.appendChild(typeOpt);
     }
     selectType.value = inferredType;
-    selectType.addEventListener("change", function () {
-      if (selectType.value === "donate") rowDiv.classList.add("trade-donate");
-      else rowDiv.classList.remove("trade-donate");
-      lotDateFieldDiv.style.display = (selectType.value === "buy" || selectType.value === "drip") ? "none" : "";
-    });
     fieldsGrid.appendChild(makeField("Type", "trade-field-type", selectType));
 
     // Quantity (displayed as absolute value)
@@ -2378,18 +2458,20 @@ function buildTradesPanel(trades, marketTickers, onSave) {
     inputQty.name = "quantity";
     inputQty.value = isNaN(rawQtyNum) ? "" : String(Math.abs(rawQtyNum));
     inputQty.placeholder = "0";
-    fieldsGrid.appendChild(makeField("Qty", "trade-field-qty", inputQty));
+    var qtyFieldDiv = makeField("Qty", "trade-field-qty", inputQty);
+    fieldsGrid.appendChild(qtyFieldDiv);
 
-    // Price
+    // Price (relabeled "Amount" for cash dividends, which carry no share quantity)
     var inputPrice = document.createElement("input");
     inputPrice.type = "text";
     inputPrice.className = "trades-input";
     inputPrice.name = "price";
     inputPrice.value = entry.price || "";
     inputPrice.placeholder = "0.00";
-    fieldsGrid.appendChild(makeField("Price", "trade-field-price", inputPrice));
+    var priceFieldDiv = makeField("Price", "trade-field-price", inputPrice);
+    fieldsGrid.appendChild(priceFieldDiv);
 
-    // Lot Date (hidden for Buy trades)
+    // Lot Date (hidden for Buy/Drip/Dividend trades)
     var inputLotDate = document.createElement("input");
     inputLotDate.type = "text";
     inputLotDate.className = "trades-input";
@@ -2397,8 +2479,26 @@ function buildTradesPanel(trades, marketTickers, onSave) {
     inputLotDate.value = entry.lotDate || "";
     inputLotDate.placeholder = "YYYY-MM-DD";
     var lotDateFieldDiv = makeField("Lot Date", "trade-field-lotdate", inputLotDate);
-    lotDateFieldDiv.style.display = (inferredType === "buy" || inferredType === "drip") ? "none" : "";
     fieldsGrid.appendChild(lotDateFieldDiv);
+
+    // Apply per-type field visibility (Lot Date, Qty/Amount) and styling.
+    // A cash dividend has no share quantity — the Qty field is hidden and its
+    // value pinned to "1" so quantity*price still equals the cash amount.
+    function applyTypeUI(type) {
+      rowDiv.classList.toggle("trade-donate", type === "donate");
+      rowDiv.classList.toggle("trade-dividend", type === "dividend");
+      lotDateFieldDiv.style.display = (type === "buy" || type === "drip" || type === "dividend") ? "none" : "";
+      qtyFieldDiv.style.display = type === "dividend" ? "none" : "";
+      if (type === "dividend") inputQty.value = "1";
+      priceFieldDiv._label.textContent = type === "dividend" ? "Amount" : "Price";
+    }
+    applyTypeUI(inferredType);
+    selectType.addEventListener("change", function () {
+      applyTypeUI(selectType.value);
+      // applyTypeUI may force-set inputQty.value programmatically (no "input"
+      // event), so explicitly refresh the summary/validity state here.
+      if (rowDiv._update) rowDiv._update();
+    });
 
     // Note (full-width)
     var inputNote = document.createElement("input");

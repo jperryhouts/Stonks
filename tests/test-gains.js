@@ -1090,6 +1090,66 @@ describe("computeGains drip trade type", () => {
     assert.ok(Math.abs(unrealized[0].avgCostBasis - expectedAvg) < 0.001);
   });
 
+  it("dividends array records the drip amount as reinvested", () => {
+    const trades = [
+      buy("2024-01-01", "VTI", 100, 10),
+      { date: "2024-06-01", symbol: "VTI", price: "110", quantity: "0.5", type: "drip" },
+    ];
+    const mkt = market({ date: "2024-12-31", sym: "VTI", price: 120 });
+    const { dividends } = computeGains(trades, mkt);
+    assert.equal(dividends.length, 1);
+    assert.equal(dividends[0].symbol, "VTI");
+    assert.equal(dividends[0].reinvested, true);
+    assert.ok(close(dividends[0].amount - 0.5 * 110));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeGains — dividend trade type (cash, not reinvested)
+// ---------------------------------------------------------------------------
+
+describe("computeGains dividend trade type", () => {
+  it("cash dividend adds no lot and produces no realized gain", () => {
+    const trades = [
+      buy("2024-01-01", "VTI", 100, 10),
+      { date: "2024-06-01", symbol: "VTI", price: "52.00", quantity: "1", type: "dividend" },
+    ];
+    const mkt = market({ date: "2024-12-31", sym: "VTI", price: 120 });
+    const { realized, unrealized } = computeGains(trades, mkt);
+    assert.equal(realized.length, 0);
+    assert.equal(unrealized.length, 1);
+    // Still just the original 10 shares — the dividend didn't create a lot.
+    assert.ok(close(unrealized[0].shares - 10));
+    assert.ok(Math.abs(unrealized[0].avgCostBasis - 100) < 0.001);
+  });
+
+  it("dividends array records the cash amount as not reinvested", () => {
+    const trades = [
+      buy("2024-01-01", "VTI", 100, 10),
+      { date: "2024-06-01", symbol: "VTI", price: "52.00", quantity: "1", type: "dividend" },
+    ];
+    const mkt = market({ date: "2024-12-31", sym: "VTI", price: 120 });
+    const { dividends } = computeGains(trades, mkt);
+    assert.equal(dividends.length, 1);
+    assert.equal(dividends[0].symbol, "VTI");
+    assert.equal(dividends[0].reinvested, false);
+    assert.ok(close(dividends[0].amount - 52.00));
+  });
+
+  it("combines drip and cash dividends in the same dividends array", () => {
+    const trades = [
+      buy("2024-01-01", "VTI", 100, 10),
+      { date: "2024-03-01", symbol: "VTI", price: "110", quantity: "0.25", type: "drip" },
+      { date: "2024-06-01", symbol: "VTI", price: "52.00", quantity: "1", type: "dividend" },
+    ];
+    const mkt = market({ date: "2024-12-31", sym: "VTI", price: 120 });
+    const { dividends } = computeGains(trades, mkt);
+    assert.equal(dividends.length, 2);
+    const reinvested = dividends.find((d) => d.reinvested);
+    const cash = dividends.find((d) => !d.reinvested);
+    assert.ok(close(reinvested.amount - 0.25 * 110));
+    assert.ok(close(cash.amount - 52.00));
+  });
 });
 
 // ---------------------------------------------------------------------------

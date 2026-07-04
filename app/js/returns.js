@@ -45,7 +45,10 @@
       // Drip (dividend reinvestment) is organic portfolio income, not external capital
       if (tx.type === "drip") continue;
       if (tx.type === "buy") qty = Math.abs(qty);
-      else if (tx.type === "sell" || tx.type === "donate") qty = -Math.abs(qty);
+      // A cash dividend leaves the portfolio like a sell/donation: it's an
+      // outflow here so it doesn't inflate TWR (it exactly offsets the ex-div
+      // price drop rather than compounding as growth).
+      else if (tx.type === "sell" || tx.type === "donate" || tx.type === "dividend") qty = -Math.abs(qty);
       // Find first chart date >= trade date
       var mappedDate = null;
       for (var ci2 = 0; ci2 < chartDatesSorted.length; ci2++) {
@@ -109,9 +112,10 @@
         // Donations and drip reinvestments are not investor cash flows — skip for XIRR
         if (tx2.type === "donate" || tx2.type === "drip") continue;
         if (tx2.type === "buy") qty2 = Math.abs(qty2);
-        else if (tx2.type === "sell") qty2 = -Math.abs(qty2);
+        // A cash dividend is money paid out to the investor, same direction as a sell.
+        else if (tx2.type === "sell" || tx2.type === "dividend") qty2 = -Math.abs(qty2);
         // buy (qty2 > 0): investor pays out → negative CF
-        // sell (qty2 < 0): investor receives → positive CF
+        // sell/dividend (qty2 < 0): investor receives → positive CF
         var tradeAmt = qty2 > 0 ? -(qty2 * price2) : Math.abs(qty2) * price2;
         cfs.push({ amount: tradeAmt, t: new Date(tx2.date + "T00:00:00").getTime() });
       }

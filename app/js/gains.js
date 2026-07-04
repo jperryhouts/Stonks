@@ -6,12 +6,15 @@
    *
    * @param {Array}  trades - [{date, symbol, price, quantity, type?}] (all strings)
    * @param {Array}  market   - [{timestamp, ...prices}] from market.json
-   * @returns {{ realized, donated, unrealized, summary }}
+   * @returns {{ realized, donated, dividends, unrealized, summary }}
    *
    * realized entries: {date, symbol, shares, costBasis, proceeds, gain, holdDays, isLongTerm,
    *                    washSaleDisallowed?, washSaleRawGain?, washSaleReplacements?}
    * donated entries:  {date, symbol, shares, costBasis, fmv, fmvTotal, gain, holdDays, isLongTerm}
    *   fmv = per-share FMV (price field); fmvTotal = fmv*shares; gain = forgone gain (informational)
+   * dividends entries: {date, symbol, amount, reinvested}
+   *   reinvested: true for "drip" trades (amount = qty*price of the reinvestment lot),
+   *   false for "dividend" trades (cash dividend, amount = quantity*price)
    * unrealized entries: {symbol, shares, avgCostBasis, currentPrice, currentValue, gain, isLongTerm,
    *                       stShares, ltShares, stCost, ltCost, stGain, ltGain}
    *   isLongTerm: true = all lots LT, false = all lots ST, null = mixed
@@ -80,6 +83,7 @@
     var thisYear = new Date().getFullYear().toString();
     var realized = [];
     var donated = [];
+    var dividends = [];
 
     // -------------------------------------------------------------------------
     // FIFO method
@@ -101,7 +105,19 @@
       var sym = tx.symbol;
       if (!lots[sym]) lots[sym] = [];
 
+      // Cash dividend: income only — no shares change hands, no lot, no gain.
+      if (tx.type === "dividend") {
+        dividends.push({ date: tx.date, symbol: sym, amount: qty * price, reinvested: false });
+        continue;
+      }
+
       if (qty > 0) {
+        // Reinvested dividend: record for the dividend-income summary. Lot handling
+        // below is unchanged — the reinvested cash becomes a new lot as before.
+        if (tx.type === "drip") {
+          dividends.push({ date: tx.date, symbol: sym, amount: qty * price, reinvested: true });
+        }
+
         // -----------------------------------------------------------------------
         // BUY / DRIP — check if this purchase is a replacement for a pending
         // look-forward wash sale loss before adding the lot.
@@ -437,6 +453,7 @@
     return {
       realized: realized,
       donated: donated,
+      dividends: dividends,
       unrealized: unrealized,
       summary: {
         stRealizedThisYear: stRealizedThisYear,
