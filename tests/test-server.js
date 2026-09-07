@@ -1,6 +1,6 @@
-const { describe, it } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, getIP, AUTH_RATE, serverLog, serverWarn, sendCached } = require("../app/serve.js");
+const { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, getIP, TRUSTED_PROXIES, AUTH_RATE, serverLog, serverWarn, sendCached } = require("../app/serve.js");
 
 // ---------------------------------------------------------------------------
 // csvToJson
@@ -285,16 +285,38 @@ describe("getIP", () => {
     assert.equal(getIP(mockReq("::ffff:10.0.0.1")), "10.0.0.1");
   });
 
-  it("prefers X-Forwarded-For over socket address", () => {
-    assert.equal(getIP(mockReq("127.0.0.1", "10.0.0.2")), "10.0.0.2");
+  // X-Forwarded-For is only meaningful from a peer that is known to set it.
+  // From anyone else it is caller-controlled: honouring it lets a client evade
+  // its own rate limiting by rotating the value, and lock out any address it
+  // names. These two groups pin both halves of that rule.
+
+  it("ignores X-Forwarded-For from an untrusted peer", () => {
+    assert.equal(getIP(mockReq("127.0.0.1", "10.0.0.2")), "127.0.0.1");
   });
 
-  it("takes the last IP from a comma-separated X-Forwarded-For list (proxy-appended, not client-supplied)", () => {
-    assert.equal(getIP(mockReq("127.0.0.1", "10.0.0.2, 172.16.0.1")), "172.16.0.1");
+  it("ignores a forged X-Forwarded-For naming someone else", () => {
+    assert.equal(getIP(mockReq("198.51.100.7", "10.0.0.2, 192.168.1.50")), "198.51.100.7");
   });
 
-  it("trims whitespace from X-Forwarded-For", () => {
-    assert.equal(getIP(mockReq("127.0.0.1", "  10.0.0.3  ")), "10.0.0.3");
+  describe("with the peer in TRUSTED_PROXIES", () => {
+    before(() => TRUSTED_PROXIES.add("127.0.0.1"));
+    after(() => TRUSTED_PROXIES.delete("127.0.0.1"));
+
+    it("prefers X-Forwarded-For over socket address", () => {
+      assert.equal(getIP(mockReq("127.0.0.1", "10.0.0.2")), "10.0.0.2");
+    });
+
+    it("takes the last IP from a comma-separated X-Forwarded-For list (proxy-appended, not client-supplied)", () => {
+      assert.equal(getIP(mockReq("127.0.0.1", "10.0.0.2, 172.16.0.1")), "172.16.0.1");
+    });
+
+    it("trims whitespace from X-Forwarded-For", () => {
+      assert.equal(getIP(mockReq("127.0.0.1", "  10.0.0.3  ")), "10.0.0.3");
+    });
+
+    it("strips ::ffff: from a proxy-supplied address", () => {
+      assert.equal(getIP(mockReq("127.0.0.1", "::ffff:10.0.0.4")), "10.0.0.4");
+    });
   });
 
   it("returns 'unknown' when socket address is missing", () => {

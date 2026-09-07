@@ -316,12 +316,15 @@ function startAuthedServer(env) {
 }
 
 /** GET with Basic credentials; resolves with the status code. */
-function authGet(port, urlPath, password) {
+function authGet(port, urlPath, password, extraHeaders) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
         host: "127.0.0.1", port, path: urlPath, method: "GET",
-        headers: { Authorization: "Basic " + Buffer.from("x:" + password).toString("base64") },
+        headers: {
+          Authorization: "Basic " + Buffer.from("x:" + password).toString("base64"),
+          ...extraHeaders,
+        },
       },
       (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); }
     );
@@ -407,5 +410,79 @@ describe("AUTH_CACHE", () => {
   it("stays within MAX_ENTRIES", () => {
     for (let i = 0; i < AUTH_CACHE.MAX_ENTRIES + 20; i++) AUTH_CACHE.add("fp-bulk-" + i);
     assert.ok(AUTH_CACHE._map.size <= AUTH_CACHE.MAX_ENTRIES);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Trusted-proxy handling and the fixes from the serving-logic audit.
+// ---------------------------------------------------------------------------
+
+describe("X-Forwarded-For is not trusted by default", () => {
+  let child, port;
+  before(async () => { ({ child, port } = await startAuthedServer()); }); // no TRUSTED_PROXIES
+  after(() => { if (child) child.kill(); });
+
+  it("does not let a rotating forged header evade the lockout", async () => {
+    // Ten distinct guesses, each claiming a different origin. If the header
+    // were honoured these would land in ten separate buckets and never trip.
+    for (let i = 0; i < 10; i++) {
+      await authGet(port, "/", "guess-" + i, { "X-Forwarded-For": "10.1.1." + i });
+    }
+    assert.equal(await authGet(port, "/", "guess-x", { "X-Forwarded-For": "10.9.9.9" }), 429);
+  });
+});
+
+describe("X-Forwarded-For from a configured proxy", () => {
+  let child, port;
+  before(async () => {
+    ({ child, port } = await startAuthedServer({ TRUSTED_PROXIES: "127.0.0.1" }));
+  });
+  after(() => { if (child) child.kill(); });
+
+  it("locks out the forwarded client, not everyone behind the proxy", async () => {
+    for (let i = 0; i < 10; i++) {
+      await authGet(port, "/", "guess-" + i, { "X-Forwarded-For": "203.0.113.5" });
+    }
+    assert.equal(
+      await authGet(port, "/", "guess-x", { "X-Forwarded-For": "203.0.113.5" }), 429,
+      "the offending client should be locked out"
+    );
+    assert.equal(
+      await authGet(port, "/data/config.json", PASSWORD, { "X-Forwarded-For": "203.0.113.6" }), 200,
+      "a different client behind the same proxy should be unaffected"
+    );
+  });
+});
+
+describe("a verified credential is not penalised for its IP", () => {
+  let child, port;
+  before(async () => { ({ child, port } = await startAuthedServer()); });
+  after(() => { if (child) child.kill(); });
+
+  it("serves promptly despite failures attributed to the same address", async () => {
+    // An IP is not a caller: shared NAT or a forged header can attribute
+    // failures to an address that also belongs to a legitimate session.
+    assert.equal(await authGet(port, "/data/config.json", PASSWORD), 200);
+    for (let i = 0; i < 5; i++) await authGet(port, "/", "bad-" + i);
+
+    const started = Date.now();
+    const code = await authGet(port, "/data/config.json", PASSWORD);
+    const elapsed = Date.now() - started;
+
+    assert.equal(code, 200);
+    assert.ok(elapsed < 1000, `cached credential waited ${elapsed}ms; backoff should not apply`);
+  });
+});
+
+describe("malformed requests do not take the server down", () => {
+  let child, port;
+  before(async () => { ({ child, port } = await startAuthedServer()); });
+  after(() => { if (child) child.kill(); });
+
+  it("survives a bad percent-escape in the path", async () => {
+    // decodeURIComponent throws URIError here; unhandled, it exits the process.
+    const code = await authGet(port, "/%", PASSWORD);
+    assert.ok(code === 400 || code === 500, `expected an error status, got ${code}`);
+    assert.equal(await authGet(port, "/data/config.json", PASSWORD), 200, "server should still be up");
   });
 });

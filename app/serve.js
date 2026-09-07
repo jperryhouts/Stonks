@@ -50,8 +50,8 @@ if (AUTH_PASS.startsWith(SCRYPT_PREFIX)) {
  *  Past MAX_FAILURES an IP is therefore rejected outright for LOCKOUT_MS —
  *  that is the part that actually stops a brute-force run, and it also keeps
  *  the attempt away from the deliberately expensive scrypt verification.
- *  The lockout slides: further attempts while locked out extend it, so it
- *  only lapses once the caller has genuinely stopped for LOCKOUT_MS.
+ *  The lockout does not slide: it runs from the last *counted* failure, so it
+ *  always drains even if the caller keeps hammering. See checkAuth.
  */
 const AUTH_RATE = {
     BASE_MS:      200,
@@ -97,6 +97,20 @@ const AUTH_RATE = {
 
     /** Clear the counter after a successful login. */
     reset(ip) { this._map.delete(ip); },
+
+    /** Throttle the "locked out" log line to once per BLOCK_LOG_MS per IP.
+     *  A refused caller can otherwise keep requesting for the whole lockout
+     *  and write a log line every time, which costs nothing to send and
+     *  unbounded disk to record. */
+    BLOCK_LOG_MS: 60 * 1000,
+    shouldLogBlock(ip) {
+        const e = this._map.get(ip);
+        if (!e) return true;
+        const now = Date.now();
+        if (e.loggedAt && now - e.loggedAt < this.BLOCK_LOG_MS) return false;
+        e.loggedAt = now;
+        return true;
+    },
 
     /** Drop expired entries, then the least recently active, to bound the map.
      *  Without this an internet-facing server grows one entry per source IP
@@ -356,15 +370,54 @@ function readBody(req) {
     });
 }
 
-/** Extract the client's IP address, preferring X-Forwarded-For when present.
- *  Takes the LAST entry in X-Forwarded-For — that is the IP appended by the
- *  nearest trusted reverse proxy and cannot be forged by the client.
- *  (The first entry is client-supplied and trivially spoofable.)
+/** Normalise an address for comparison (strip IPv4-mapped IPv6 prefix). */
+function normalizeIP(addr) {
+    return (addr || "unknown").replace(/^::ffff:/, "");
+}
+
+/** Extract the client's IP address.
+ *
+ *  X-Forwarded-For is honoured ONLY when the peer is a configured proxy. The
+ *  header is otherwise entirely under the caller's control: a client that can
+ *  reach this server without passing the proxy can set it to anything, which
+ *  both evades its own rate limiting (rotate the value, never accumulate
+ *  failures) and locks out any address it names. That is not hypothetical here
+ *  — the container publishes its port on all interfaces, so any host that can
+ *  route to it connects directly.
+ *
+ *  Set TRUSTED_PROXIES to the reverse proxy's address as this server sees it
+ *  (comma-separated if there are several). Unset means no proxy is trusted and
+ *  the socket address is always used — wrong for a proxied deployment, since
+ *  every client then shares one bucket, but safe. The warning below names the
+ *  peer address to configure the first time an untrusted peer sends the header.
  */
+const TRUSTED_PROXIES = new Set(
+    (process.env.TRUSTED_PROXIES || "")
+        .split(",")
+        .map(s => normalizeIP(s.trim()))
+        .filter(s => s && s !== "unknown")
+);
+
+let warnedUntrustedProxy = false;
+
 function getIP(req) {
+    const peer = normalizeIP(req.socket.remoteAddress);
     const fwd = req.headers["x-forwarded-for"];
-    const raw = fwd ? fwd.split(",").at(-1).trim() : (req.socket.remoteAddress || "unknown");
-    return raw.replace(/^::ffff:/, ""); // strip IPv4-mapped IPv6 prefix
+    if (!fwd) return peer;
+
+    if (TRUSTED_PROXIES.has(peer)) {
+        // Last entry: the address the trusted proxy itself observed. Earlier
+        // entries are relayed from the client and are not trustworthy.
+        return normalizeIP(fwd.split(",").at(-1).trim());
+    }
+
+    if (!warnedUntrustedProxy) {
+        warnedUntrustedProxy = true;
+        serverWarn(peer, "X-Forwarded-For received from a peer that is not in TRUSTED_PROXIES — " +
+                         "ignoring it and using the socket address. If this peer is your reverse " +
+                         `proxy, set TRUSTED_PROXIES=${peer}`);
+    }
+    return peer;
 }
 
 /** Log a timestamped message to stdout. */
@@ -397,7 +450,10 @@ function safeEqual(a, b) {
  *  "the same wrong password again" from "a different wrong password". Keyed on
  *  the per-process AUTH_KEY so nothing derived from a password is retained. */
 function credFingerprint(s) {
-    return crypto.createHmac("sha256", AUTH_KEY).update(s).digest("hex");
+    // Domain-separated from safeEqual, which HMACs the same key over the same
+    // password: without the prefix a fingerprint is byte-identical to the value
+    // that comparison computes, and the two should not be interchangeable.
+    return crypto.createHmac("sha256", AUTH_KEY).update("fp:").update(s).digest("hex");
 }
 
 /** Verify a password against the stored AUTH_PASS (hashed or plaintext). */
@@ -415,14 +471,47 @@ async function verifyPassword(candidate) {
 async function checkAuth(req, res, ip) {
     if (!AUTH_ENABLED) return true;
 
-    // Locked-out IPs are refused before any parsing or key derivation.
+    // Parse first. All of this is cheap — no key derivation happens here — and
+    // it lets an already-verified credential be recognised before any penalty
+    // is applied.
+    const header = req.headers.authorization || "";
+    const isBasic = header.startsWith("Basic ");
+    let pass = null;
+    let fp = null;
+    if (isBasic) {
+        const decoded = Buffer.from(header.slice(6), "base64").toString();
+        const colon = decoded.indexOf(":");
+        if (colon >= 0) {
+            pass = decoded.slice(colon + 1);
+            fp = credFingerprint(pass);
+        }
+    }
+
+    // Already verified recently — the common case for every request after the
+    // first, since the browser resends the same credential each time.
+    //
+    // Checked ahead of the lockout and the backoff deliberately. Both are keyed
+    // by IP, and an IP is not a caller: shared NAT, another device behind the
+    // same egress, or a forged header can all attribute failures to an address
+    // that also belongs to someone holding a valid credential. Penalising a
+    // request that has already proven it has the password protects nothing —
+    // whoever sent it can already read everything — while a stray 429 or a
+    // 30-second stall is indistinguishable from an outage.
+    if (fp && AUTH_CACHE.has(fp)) {
+        AUTH_RATE.reset(ip);
+        return true;
+    }
+
+    // Locked-out IPs are refused before any key derivation.
     // Deliberately not recorded: the lockout runs from the last counted
     // failure, so it always drains. Extending it on every refused request
     // would let a browser quietly retrying in the background hold someone
     // out indefinitely, and it buys nothing — capping a guesser at
     // MAX_FAILURES per LOCKOUT_MS is already far below any useful rate.
     if (AUTH_RATE.blocked(ip)) {
-        serverWarn(ip, "locked out — too many failed attempts");
+        if (AUTH_RATE.shouldLogBlock(ip)) {
+            serverWarn(ip, "locked out — too many failed attempts");
+        }
         res.writeHead(429, {
             ...SEC_HEADERS,
             "Retry-After": String(Math.ceil(AUTH_RATE.LOCKOUT_MS / 1000)),
@@ -431,12 +520,7 @@ async function checkAuth(req, res, ip) {
         return false;
     }
 
-    // Apply backoff delay for IPs with prior failures (non-blocking async wait).
-    const delay = AUTH_RATE.delay(ip);
-    if (delay > 0) await new Promise(r => setTimeout(r, delay));
-
-    const header = req.headers.authorization || "";
-    if (!header.startsWith("Basic ")) {
+    if (!isBasic) {
         // Not a failed attempt: every Basic Auth exchange begins with an
         // unauthenticated request, and the browser reissues one for each
         // subresource until the user answers the dialog. Counting these as
@@ -445,24 +529,17 @@ async function checkAuth(req, res, ip) {
         res.end("Unauthorized");
         return false;
     }
-    const decoded = Buffer.from(header.slice(6), "base64").toString();
-    const colon = decoded.indexOf(":");
-    if (colon < 0) {
+    if (pass === null) {
         AUTH_RATE.record(ip, credFingerprint(header));
         serverWarn(ip, "bad auth header (no colon in credentials)");
         res.writeHead(401, { ...SEC_HEADERS, "WWW-Authenticate": 'Basic realm="Portfolio"' });
         res.end("Unauthorized");
         return false;
     }
-    const pass = decoded.slice(colon + 1);
-    const fp = credFingerprint(pass);
 
-    // Already verified recently — the common case for every request after the
-    // first, since the browser resends the same credential each time.
-    if (AUTH_CACHE.has(fp)) {
-        AUTH_RATE.reset(ip);
-        return true;
-    }
+    // Apply backoff delay for IPs with prior failures (non-blocking async wait).
+    const delay = AUTH_RATE.delay(ip);
+    if (delay > 0) await new Promise(r => setTimeout(r, delay));
 
     let ok;
     if (AUTH_PASS_HASH) {
@@ -485,7 +562,7 @@ async function checkAuth(req, res, ip) {
     if (ok) AUTH_CACHE.add(fp);
 
     if (!ok) {
-        AUTH_RATE.record(ip, credFingerprint(pass));
+        AUTH_RATE.record(ip, fp);
         serverWarn(ip, AUTH_LOG_PASSWORDS ? `bad password: "${pass}"` : "authentication failed");
         res.writeHead(401, { ...SEC_HEADERS, "WWW-Authenticate": 'Basic realm="Portfolio"' });
         res.end("Unauthorized");
@@ -759,7 +836,7 @@ function validateRetirement(body) {
     return null;
 }
 
-const server = http.createServer(async (req, res) => {
+const handleRequest = async (req, res) => {
     const ip = getIP(req);
 
     if (req.url === "/health" && req.method === "GET") {
@@ -1058,6 +1135,20 @@ const server = http.createServer(async (req, res) => {
         const extra = pathname === "/index.html" ? { "Cache-Control": "no-store" } : {};
         sendCached(res, MIME[ext] || "application/octet-stream", entry, req, extra);
     });
+};
+
+// The handler is async, so anything it throws surfaces as a rejected promise.
+// Node terminates the process on an unhandled rejection, which turns a single
+// malformed request into an outage — decodeURIComponent on a bad percent-escape
+// is enough. Convert it into a 500 for that one request instead.
+const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+        try { serverWarn(getIP(req), `unhandled error: ${err && err.message}`); } catch (_) {}
+        if (!res.headersSent) {
+            res.writeHead(500, { ...SEC_HEADERS, "Content-Type": "text/plain" });
+        }
+        try { res.end("Internal Server Error"); } catch (_) {}
+    });
 });
 
 // Only start the server when run directly (not when loaded by tests).
@@ -1091,4 +1182,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, validateConfig, validateAssets, getIP, AUTH_RATE, AUTH_CACHE, serverLog, serverWarn, sendCached, server };
+module.exports = { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, validateConfig, validateAssets, getIP, TRUSTED_PROXIES, AUTH_RATE, AUTH_CACHE, serverLog, serverWarn, sendCached, server };

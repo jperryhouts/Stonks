@@ -14,6 +14,12 @@ services:
     environment:
       - AUTH_PASS=${AUTH_PASS:-}
       - DATA_DIR=/opt/portfolio/data
+      # Address of the reverse proxy as this container sees it. Only from this
+      # peer is X-Forwarded-For believed; from anyone else the header is
+      # caller-controlled and is ignored in favour of the socket address.
+      # Leave unset and every client behind the proxy shares one rate-limit
+      # bucket, because they all arrive as the proxy's address.
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
     restart: unless-stopped
 
   fetcher:
