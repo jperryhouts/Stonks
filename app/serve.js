@@ -44,12 +44,23 @@ if (AUTH_PASS.startsWith(SCRYPT_PREFIX)) {
  *  After each failed attempt the IP must wait BASE_MS × 2^(failures−1),
  *  capped at MAX_MS.  Counters expire automatically after EXPIRY_MS of
  *  inactivity so legitimate users are never permanently locked out.
+ *
+ *  The delay alone does not bound throughput: it is a non-blocking await, so
+ *  concurrent attempts from one IP all sleep in parallel and then all proceed.
+ *  Past MAX_FAILURES an IP is therefore rejected outright for LOCKOUT_MS —
+ *  that is the part that actually stops a brute-force run, and it also keeps
+ *  the attempt away from the deliberately expensive scrypt verification.
+ *  The lockout slides: further attempts while locked out extend it, so it
+ *  only lapses once the caller has genuinely stopped for LOCKOUT_MS.
  */
 const AUTH_RATE = {
-    BASE_MS:   200,
-    MAX_MS:    30_000,
-    EXPIRY_MS: 60 * 60 * 1000, // 1 hour
-    _map:      new Map(),       // ip → { n: failureCount, ts: lastFailureTime }
+    BASE_MS:      200,
+    MAX_MS:       30_000,
+    EXPIRY_MS:    60 * 60 * 1000, // 1 hour
+    MAX_FAILURES: 10,             // failures before an IP is locked out
+    LOCKOUT_MS:   15 * 60 * 1000, // how long a lockout lasts, from last attempt
+    MAX_ENTRIES:  10_000,         // ceiling on tracked IPs (see _sweep)
+    _map:         new Map(),      // ip → { n: failureCount, ts: lastFailureTime }
 
     /** Milliseconds to wait before processing an auth attempt from this IP. */
     delay(ip) {
@@ -59,16 +70,114 @@ const AUTH_RATE = {
         return Math.min(this.BASE_MS * Math.pow(2, e.n - 1), this.MAX_MS);
     },
 
-    /** Record a failed attempt. */
-    record(ip) {
-        const e = this._map.get(ip) || { n: 0, ts: 0 };
-        e.n++;
+    /** True while this IP is locked out and must be refused without checking. */
+    blocked(ip) {
+        const e = this._map.get(ip);
+        if (!e || e.n < this.MAX_FAILURES) return false;
+        return Date.now() - e.ts < this.LOCKOUT_MS;
+    },
+
+    /** Record a failed attempt.
+     *
+     *  `fingerprint` identifies the credential that was rejected. A browser
+     *  holding a stale cached password replays that one password against every
+     *  subresource of a page — ten requests, but a single wrong guess — so
+     *  consecutive failures carrying the same fingerprint advance the clock
+     *  without advancing the count. Someone actually guessing sends a
+     *  different credential each time and is counted every time.
+     *  Called with no fingerprint, every attempt counts. */
+    record(ip, fingerprint) {
+        if (!this._map.has(ip) && this._map.size >= this.MAX_ENTRIES) this._sweep();
+        const e = this._map.get(ip) || { n: 0, ts: 0, last: null };
+        if (fingerprint === undefined || e.last !== fingerprint) e.n++;
+        if (fingerprint !== undefined) e.last = fingerprint;
         e.ts = Date.now();
         this._map.set(ip, e);
     },
 
     /** Clear the counter after a successful login. */
     reset(ip) { this._map.delete(ip); },
+
+    /** Drop expired entries, then the least recently active, to bound the map.
+     *  Without this an internet-facing server grows one entry per source IP
+     *  that ever fails, which a caller rotating through an address range can
+     *  drive without limit. Sorting by last-failure time means an IP that is
+     *  actively attacking is the last thing evicted, so a flood of one-shot
+     *  addresses cannot clear an established lockout. */
+    _sweep() {
+        const cutoff = Date.now() - this.EXPIRY_MS;
+        for (const [k, v] of this._map) {
+            if (v.ts < cutoff) this._map.delete(k);
+        }
+        if (this._map.size >= this.MAX_ENTRIES) {
+            const oldestFirst = [...this._map].sort((a, b) => a[1].ts - b[1].ts);
+            const drop = Math.ceil(this.MAX_ENTRIES / 10);
+            for (let i = 0; i < drop && i < oldestFirst.length; i++) {
+                this._map.delete(oldestFirst[i][0]);
+            }
+        }
+    },
+};
+
+// Basic Auth is stateless: the browser resends the password on every request,
+// so without help each asset and data fetch would pay a full scrypt derivation
+// (N=16384 — ~16 MB and tens of milliseconds, on the libuv thread pool that fs
+// calls also share). A single page load is a dozen parallel requests, which is
+// both far more work than the one login it represents and, when capped, a
+// source of spurious refusals. Two things keep that in hand:
+//
+//   AUTH_CACHE  — remembers credentials that already verified, so repeat
+//                 requests skip scrypt entirely. Keyed by the same opaque
+//                 per-process fingerprint used for failure counting, and only
+//                 ever populated by a *successful* verification.
+//   SCRYPT      — collapses concurrent derivations of the same credential into
+//                 one shared promise, so the dozen parallel requests of a cold
+//                 page load do one derivation between them rather than a dozen.
+//
+// What remains capped is concurrent derivations of *distinct* credentials,
+// which is the shape of a guessing run rather than of normal use.
+const SCRYPT_MAX_INFLIGHT = 4;
+
+/** Credentials that have already verified, with a bounded lifetime. */
+const AUTH_CACHE = {
+    TTL_MS:      5 * 60 * 1000,
+    MAX_ENTRIES: 64,
+    _map:        new Map(), // fingerprint → expiry timestamp
+
+    has(fp) {
+        const expiry = this._map.get(fp);
+        if (expiry === undefined) return false;
+        if (Date.now() > expiry) { this._map.delete(fp); return false; }
+        return true;
+    },
+
+    add(fp) {
+        if (this._map.size >= this.MAX_ENTRIES) {
+            const now = Date.now();
+            for (const [k, v] of this._map) {
+                if (now > v) this._map.delete(k);
+            }
+            if (this._map.size >= this.MAX_ENTRIES) this._map.clear();
+        }
+        this._map.set(fp, Date.now() + this.TTL_MS);
+    },
+};
+
+/** In-flight scrypt derivations, keyed by credential fingerprint. */
+const SCRYPT = {
+    _map: new Map(), // fingerprint → Promise<boolean>
+
+    get size() { return this._map.size; },
+
+    /** The derivation already running for this credential, if any. */
+    pending(fp) { return this._map.get(fp); },
+
+    /** Start a derivation and share it with any request that arrives while it runs. */
+    start(fp, pass) {
+        const p = verifyPassword(pass).finally(() => this._map.delete(fp));
+        this._map.set(fp, p);
+        return p;
+    },
 };
 
 const MIME = {
@@ -284,6 +393,13 @@ function safeEqual(a, b) {
     return crypto.timingSafeEqual(ha, hb);
 }
 
+/** Opaque, non-reversible tag for a rejected credential, used only to tell
+ *  "the same wrong password again" from "a different wrong password". Keyed on
+ *  the per-process AUTH_KEY so nothing derived from a password is retained. */
+function credFingerprint(s) {
+    return crypto.createHmac("sha256", AUTH_KEY).update(s).digest("hex");
+}
+
 /** Verify a password against the stored AUTH_PASS (hashed or plaintext). */
 async function verifyPassword(candidate) {
     if (AUTH_PASS_HASH) {
@@ -299,13 +415,32 @@ async function verifyPassword(candidate) {
 async function checkAuth(req, res, ip) {
     if (!AUTH_ENABLED) return true;
 
+    // Locked-out IPs are refused before any parsing or key derivation.
+    // Deliberately not recorded: the lockout runs from the last counted
+    // failure, so it always drains. Extending it on every refused request
+    // would let a browser quietly retrying in the background hold someone
+    // out indefinitely, and it buys nothing — capping a guesser at
+    // MAX_FAILURES per LOCKOUT_MS is already far below any useful rate.
+    if (AUTH_RATE.blocked(ip)) {
+        serverWarn(ip, "locked out — too many failed attempts");
+        res.writeHead(429, {
+            ...SEC_HEADERS,
+            "Retry-After": String(Math.ceil(AUTH_RATE.LOCKOUT_MS / 1000)),
+        });
+        res.end("Too Many Requests");
+        return false;
+    }
+
     // Apply backoff delay for IPs with prior failures (non-blocking async wait).
     const delay = AUTH_RATE.delay(ip);
     if (delay > 0) await new Promise(r => setTimeout(r, delay));
 
     const header = req.headers.authorization || "";
     if (!header.startsWith("Basic ")) {
-        AUTH_RATE.record(ip);
+        // Not a failed attempt: every Basic Auth exchange begins with an
+        // unauthenticated request, and the browser reissues one for each
+        // subresource until the user answers the dialog. Counting these as
+        // guesses locks people out of an ordinary page load.
         res.writeHead(401, { ...SEC_HEADERS, "WWW-Authenticate": 'Basic realm="Portfolio"' });
         res.end("Unauthorized");
         return false;
@@ -313,21 +448,83 @@ async function checkAuth(req, res, ip) {
     const decoded = Buffer.from(header.slice(6), "base64").toString();
     const colon = decoded.indexOf(":");
     if (colon < 0) {
-        AUTH_RATE.record(ip);
+        AUTH_RATE.record(ip, credFingerprint(header));
         serverWarn(ip, "bad auth header (no colon in credentials)");
         res.writeHead(401, { ...SEC_HEADERS, "WWW-Authenticate": 'Basic realm="Portfolio"' });
         res.end("Unauthorized");
         return false;
     }
     const pass = decoded.slice(colon + 1);
-    if (!await verifyPassword(pass)) {
-        AUTH_RATE.record(ip);
+    const fp = credFingerprint(pass);
+
+    // Already verified recently — the common case for every request after the
+    // first, since the browser resends the same credential each time.
+    if (AUTH_CACHE.has(fp)) {
+        AUTH_RATE.reset(ip);
+        return true;
+    }
+
+    let ok;
+    if (AUTH_PASS_HASH) {
+        const pending = SCRYPT.pending(fp);
+        if (pending) {
+            // Same credential is mid-derivation: wait on that one rather than
+            // starting a second. This is what a cold page load looks like.
+            ok = await pending;
+        } else if (SCRYPT.size >= SCRYPT_MAX_INFLIGHT) {
+            res.writeHead(503, { ...SEC_HEADERS, "Retry-After": "5" });
+            res.end("Service Unavailable");
+            return false;
+        } else {
+            ok = await SCRYPT.start(fp, pass);
+        }
+    } else {
+        ok = await verifyPassword(pass);
+    }
+
+    if (ok) AUTH_CACHE.add(fp);
+
+    if (!ok) {
+        AUTH_RATE.record(ip, credFingerprint(pass));
         serverWarn(ip, AUTH_LOG_PASSWORDS ? `bad password: "${pass}"` : "authentication failed");
         res.writeHead(401, { ...SEC_HEADERS, "WWW-Authenticate": 'Basic realm="Portfolio"' });
         res.end("Unauthorized");
         return false;
     }
     AUTH_RATE.reset(ip);
+    return true;
+}
+
+/**
+ * Reject cross-origin state-changing requests. Returns true if the request may
+ * proceed, otherwise writes the response and returns false.
+ *
+ * Basic Auth credentials are cached by the browser and attached automatically
+ * to cross-site form posts, and readBody() parses any body as JSON regardless
+ * of its declared Content-Type. Together those make a form with
+ * enctype="text/plain" on an attacker's page a CORS-"simple" request — no
+ * preflight, credentials attached — that can overwrite the data files of
+ * whoever visits it while logged in.
+ *
+ * Requiring application/json is what closes that: it is not a simple request,
+ * so the browser must preflight, and the preflight fails (no CORS headers are
+ * sent anywhere in this server). Sec-Fetch-Site is a second, independent check
+ * for browsers that send it; "none" means a direct user action such as typing
+ * the URL, which is not cross-origin.
+ */
+function checkWriteOrigin(req, res) {
+    const site = req.headers["sec-fetch-site"];
+    if (site && site !== "same-origin" && site !== "none") {
+        res.writeHead(403, { ...SEC_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "cross-origin request rejected" }));
+        return false;
+    }
+    const type = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (type !== "application/json") {
+        res.writeHead(415, { ...SEC_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "expected Content-Type: application/json" }));
+        return false;
+    }
     return true;
 }
 
@@ -572,6 +769,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (!await checkAuth(req, res, ip)) return;
+
+    // Applied once here rather than per route, so any endpoint added later is
+    // covered by default instead of by remembering to opt in.
+    if (req.method !== "GET" && req.method !== "HEAD" && !checkWriteOrigin(req, res)) return;
 
     const url = new URL(req.url, `http://${req.headers.host}`);
     let pathname = decodeURIComponent(url.pathname);
@@ -867,15 +1068,27 @@ if (require.main === module) {
         console.error("  Your data:  DATA_DIR=./data node app/serve.js");
         process.exit(1);
     }
+    // Refuse to start unauthenticated unless that is asked for explicitly.
+    // An empty AUTH_PASS disables auth entirely, and previously said so only
+    // in a startup warning — so a .env that lost the variable served the whole
+    // portfolio to anyone who could reach the port, with nothing at request
+    // time to notice. Opting out now has to be deliberate.
+    if (!AUTH_ENABLED && process.env.ALLOW_NO_AUTH !== "1") {
+        console.error("ERROR: AUTH_PASS is not set — refusing to start without authentication.");
+        console.error("  Set a password:  make hash-password PASSWORD=yourpassword");
+        console.error("  Then put the resulting scrypt:... value in AUTH_PASS.");
+        console.error("  To run with no auth anyway (local development only): ALLOW_NO_AUTH=1");
+        process.exit(1);
+    }
     server.listen(PORT, "0.0.0.0", () => {
         console.log(`Serving on http://localhost:${PORT}`);
         if (!AUTH_ENABLED) {
-            console.warn("WARNING: AUTH_PASS is not set — HTTP Basic Auth is disabled.");
-            console.warn("         Set AUTH_PASS before exposing this server to a network.");
+            console.warn("WARNING: running with ALLOW_NO_AUTH=1 — HTTP Basic Auth is disabled.");
+            console.warn("         Never expose this server to a network in this mode.");
         } else if (AUTH_PASS_HASH) {
             console.log("Auth: scrypt-hashed password mode.");
         }
     });
 }
 
-module.exports = { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, validateConfig, validateAssets, getIP, AUTH_RATE, serverLog, serverWarn, sendCached, server };
+module.exports = { csvToJson, prettyJson, validateTrades, validateRetirement, normalizeTrades, normalizeRetirement, validateConfig, validateAssets, getIP, AUTH_RATE, AUTH_CACHE, serverLog, serverWarn, sendCached, server };
