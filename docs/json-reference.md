@@ -135,6 +135,8 @@ Tracks Series I savings bond value using the Treasury's composite rate formula.
 
 > **Composite rate formula:** `fixedRate + 2×semiannualInflation + fixedRate×semiannualInflation`. Values accrue in $25 units with penny rounding per 6-month period, matching TreasuryDirect's calculation.
 
+> **Where to find the rates:** <https://treasurydirect.gov/savings-bonds/i-bonds/i-bonds-interest-rates/> — use the table labelled "Inflation Rates", not "Composite Rates". See [assets.md](assets.md#updating-inflation-rates).
+
 **Example:**
 
 ```json

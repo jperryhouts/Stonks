@@ -153,6 +153,10 @@ totalValue = 200 × $26.34 = $5,268.00
 
 ### Updating inflation rates
 
+**Where to find the rates:** <https://treasurydirect.gov/savings-bonds/i-bonds/i-bonds-interest-rates/>
+
+Read the number out of the table labelled **"Inflation Rates"** — not the "Composite Rates" table. `semiannualInflation` is the Treasury's published semiannual inflation rate as-is; the app derives the composite rate itself using the formula above, so entering a composite rate here would double-count the fixed rate.
+
 When the Treasury announces new semiannual rates, add them to the `rates` array:
 
 ```json
