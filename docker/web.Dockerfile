@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 ARG UID=1000
 ARG GID=1000
@@ -7,7 +7,7 @@ WORKDIR /opt/portfolio
 
 COPY app/ app/
 
-# node:20-slim ships with a "node" user/group at 1000:1000. Adjust them to
+# node:22-slim ships with a "node" user/group at 1000:1000. Adjust them to
 # the requested UID:GID so the process matches the host data directory owner.
 # Override via UID/GID build args (or the matching .env variables) — no manual
 # chown of the data/ bind-mount needed when these match the host owner.
