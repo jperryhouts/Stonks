@@ -1,6 +1,10 @@
 (function (exports) {
   "use strict";
 
+  var resolveGroups = (typeof Portfolio !== "undefined")
+    ? Portfolio.resolveGroups
+    : require("./data.js").resolveGroups;
+
   /**
    * Validate loaded portfolio data and return an array of notification items.
    *
@@ -8,7 +12,7 @@
    * @param {Object} gainsData  - result of computeGains()
    * @param {Object} retirement - retirement.json contents (may be null)
    * @param {Array}  market     - market.json rows [{timestamp, ...prices}]
-   * @param {Object} [config]   - parsed config fields: { exposureMap, symbolOrder }
+   * @param {Object} [config]   - parsed config fields: { exposureMap, symbolOrder, assets, groups }
    * @returns {Array} items - [{level: 'warning'|'error', text: string}]
    */
   function validateData(trades, gainsData, retirement, market, config) {
@@ -94,15 +98,59 @@
         }
       }
 
-      // Check symbolOrder for entries not matching any known symbol
+      // Check symbolOrder for entries not matching any known symbol (group
+      // names are valid entries — they refer to overview meta-assets)
+      var groups = Array.isArray(config.groups) ? config.groups : [];
+      var groupNames = {};
+      for (var gni = 0; gni < groups.length; gni++) groupNames[groups[gni].name] = true;
+
       var symbolOrder = config.symbolOrder;
       if (Array.isArray(symbolOrder)) {
         for (var si = 0; si < symbolOrder.length; si++) {
-          if (!knownSymbols[symbolOrder[si]]) {
+          if (!knownSymbols[symbolOrder[si]] && !groupNames[symbolOrder[si]]) {
             items.push({
               level: "warning",
               text: "config.json: symbolOrder entry \u201c" + symbolOrder[si] + "\u201d not found in trades, market data, or retirement accounts",
             });
+          }
+        }
+      }
+
+      // Check groups. Members are resolved by resolveGroups() against the
+      // same symbols the chart has (trades, retirement accounts, assets), so
+      // each warning describes exactly what the Overview tab does.
+      if (groups.length > 0) {
+        var chartSymbols = [];
+        var addChartSymbol = function (s) {
+          if (s && chartSymbols.indexOf(s) === -1) chartSymbols.push(s);
+        };
+        for (var cti = 0; cti < (trades || []).length; cti++) addChartSymbol(trades[cti].symbol);
+        if (retirement && retirement.accounts) {
+          for (var cri = 0; cri < retirement.accounts.length; cri++) addChartSymbol(retirement.accounts[cri].name);
+        }
+        var liabilityNames = [];
+        var assetList = Array.isArray(config.assets) ? config.assets : [];
+        for (var cai = 0; cai < assetList.length; cai++) {
+          if (!assetList[cai]) continue;
+          addChartSymbol(assetList[cai].name);
+          if (assetList[cai].type === "margin_loan") liabilityNames.push(assetList[cai].name);
+        }
+
+        var issues = resolveGroups(groups, chartSymbols, assetList, liabilityNames).issues;
+        for (var ii = 0; ii < issues.length; ii++) {
+          var issue = issues[ii];
+          var gname = "\u201c" + issue.group + "\u201d";
+          var gsym = "\u201c" + issue.symbol + "\u201d";
+          if (issue.kind === "duplicate") {
+            items.push({ level: "error", text: "config.json: duplicate group name " + gname + " \u2014 only the first group with this name is used" });
+          } else if (issue.kind === "collision") {
+            items.push({ level: "error", text: "config.json: group name " + gname + " collides with an existing symbol \u2014 the group is ignored" });
+          } else if (issue.kind === "liability") {
+            items.push({ level: "warning", text: "config.json: group " + gname + ": " + gsym + " is a liability and cannot be grouped \u2014 it is left out of the group" });
+          } else if (issue.kind === "overlap") {
+            items.push({ level: "warning", text: "config.json: " + gsym + " belongs to more than one group \u2014 it stays in \u201c" + issue.owner + "\u201d, the first one listed" });
+          } else if (issue.kind === "empty") {
+            items.push({ level: "warning", text: "config.json: group " + gname + " has no matching symbols" });
           }
         }
       }

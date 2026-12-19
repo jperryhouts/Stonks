@@ -426,3 +426,53 @@ describe("parseConfig - new format: full new-format config round-trip", () => {
     assert.deepStrictEqual(rc.tradeable, ["NVDA", "VTI", "VXUS", "BND"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// groups
+// ---------------------------------------------------------------------------
+
+describe("parseConfig - groups", () => {
+  it("parses groups with symbols and assetType", () => {
+    var result = parseConfig({
+      groups: [
+        { name: "I-Bonds", assetType: "ibond" },
+        { name: "Bonds", symbols: ["BND", "VUSB"] },
+      ],
+    });
+    assert.deepStrictEqual(result.groups, [
+      { name: "I-Bonds", symbols: null, assetType: "ibond" },
+      { name: "Bonds", symbols: ["BND", "VUSB"], assetType: null },
+    ]);
+  });
+
+  it("returns null groups when key is absent", () => {
+    assert.equal(parseConfig({}).groups, null);
+  });
+
+  it("returns null groups when groups is not an array", () => {
+    assert.equal(parseConfig({ groups: { name: "I-Bonds" } }).groups, null);
+  });
+
+  it("skips malformed group entries", () => {
+    var result = parseConfig({
+      groups: [
+        { assetType: "ibond" }, // missing name
+        { name: "" }, // empty name
+        "not-an-object",
+        { name: "OK", symbols: ["A", 42, "B"] }, // non-string symbols dropped
+      ],
+    });
+    assert.deepStrictEqual(result.groups, [
+      { name: "OK", symbols: ["A", "B"], assetType: null },
+    ]);
+  });
+
+  it("accepts a union of symbols and assetType", () => {
+    var result = parseConfig({
+      groups: [{ name: "G", symbols: ["X"], assetType: "ibond" }],
+    });
+    assert.deepStrictEqual(result.groups, [
+      { name: "G", symbols: ["X"], assetType: "ibond" },
+    ]);
+  });
+});

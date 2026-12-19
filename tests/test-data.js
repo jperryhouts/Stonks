@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { niceMax, processData, filterData, rebuildCumulatives, applySymbolOrder } = require("../app/js/data.js");
+const { niceMax, processData, filterData, rebuildCumulatives, applySymbolOrder, resolveGroups, applyGroups } = require("../app/js/data.js");
 
 // ---------------------------------------------------------------------------
 // niceMax
@@ -407,6 +407,17 @@ describe("applySymbolOrder", () => {
     assert.deepEqual(data.symbols, ["VXUS", "BND", "VTI"]);
   });
 
+  it("counts repeated symbolOrder entries once", () => {
+    const data = {
+      symbols: ["VTI", "VXUS", "BND"],
+      chartData: [{ values: { VTI: 100, VXUS: 50, BND: 30 }, cumulative: [], total: 0 }],
+      yMax: 200,
+    };
+    applySymbolOrder(data, ["VTI", "BND", "VTI"]);
+    assert.deepEqual(data.symbols, ["VXUS", "VTI", "BND"]);
+    assert.equal(data.chartData[0].total, 180);
+  });
+
   it("ignores symbols in order that are not in data", () => {
     const data = {
       symbols: ["VTI", "VXUS"],
@@ -472,5 +483,247 @@ describe("filterData liabilitySymbols", () => {
   it("liabilitySymbols is undefined when source has none", () => {
     const result = filterData(FULL_DATA, "YTD");
     assert.equal(result.liabilitySymbols, undefined);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applyGroups
+// ---------------------------------------------------------------------------
+
+
+const GROUP_ASSETS = [
+  { type: "ibond", name: "IB1", purchaseDate: "2024-01-01" },
+  { type: "ibond", name: "IB2", purchaseDate: "2024-06-01" },
+  { type: "mortgage", name: "Home Equity", purchaseDate: "2024-06-15" },
+];
+
+function makeGroupData() {
+  return {
+    symbols: ["VTI", "IB1", "IB2", "Home Equity"],
+    liabilitySymbols: [],
+    chartData: [
+      { date: "2024-01-02", prices: { VTI: "100" }, positions: { VTI: 10 }, values: { VTI: 1000, IB1: 50, IB2: 0, "Home Equity": 5 }, cumulative: [], total: 0 },
+      { date: "2024-01-03", prices: { VTI: "105" }, positions: { VTI: 10 }, values: { VTI: 1050, IB1: 51, IB2: 0, "Home Equity": 6 }, cumulative: [], total: 0 },
+    ],
+    yMax: 1,
+  };
+}
+
+describe("applyGroups", () => {
+  it("returns data unchanged when no groups", () => {
+    const data = makeGroupData();
+    assert.equal(applyGroups(data, null, GROUP_ASSETS), data);
+    assert.equal(applyGroups(data, [], GROUP_ASSETS), data);
+  });
+
+  it("bundles assetType members into a summed meta-symbol", () => {
+    const data = makeGroupData();
+    const out = applyGroups(data, [{ name: "I-Bonds", assetType: "ibond" }], GROUP_ASSETS);
+    assert.deepEqual(out.symbols, ["VTI", "I-Bonds", "Home Equity"]);
+    // group value = IB1 + IB2
+    assert.equal(out.chartData[0].values["I-Bonds"], 50);
+    assert.equal(out.chartData[1].values["I-Bonds"], 51);
+    // cumulative rebuilt from summed values
+    assert.deepEqual(out.chartData[0].cumulative, [1000, 1050, 1055]);
+    assert.equal(out.chartData[0].total, 1055);
+    // source data untouched
+    assert.deepEqual(data.symbols, ["VTI", "IB1", "IB2", "Home Equity"]);
+    assert.equal(data.chartData[0].values.IB1, 50);
+  });
+
+  it("bundles explicit symbol members in data.symbols order", () => {
+    const data = makeGroupData();
+    const out = applyGroups(data, [{ name: "IBs", symbols: ["IB2", "IB1"] }], GROUP_ASSETS);
+    // members re-ordered to data.symbols order; group takes first member's slot
+    assert.deepEqual(out.symbols, ["VTI", "IBs", "Home Equity"]);
+    assert.equal(out.chartData[0].values.IBs, 50);
+  });
+
+  it("supports union of symbols and assetType", () => {
+    const data = makeGroupData();
+    const out = applyGroups(
+      data,
+      [{ name: "IBs", symbols: ["Home Equity"], assetType: "ibond" }],
+      GROUP_ASSETS,
+    );
+    assert.deepEqual(out.symbols, ["VTI", "IBs"]);
+    assert.equal(out.chartData[0].values.IBs, 55); // 50 + 0 + 5
+  });
+
+  it("renames a single-member group", () => {
+    const data = makeGroupData();
+    const out = applyGroups(data, [{ name: "The Bond", symbols: ["IB1"] }], GROUP_ASSETS);
+    assert.deepEqual(out.symbols, ["VTI", "The Bond", "IB2", "Home Equity"]);
+    assert.equal(out.chartData[0].values["The Bond"], 50);
+  });
+
+  it("drops a group with no matching members and leaves data unchanged", () => {
+    const data = makeGroupData();
+    const out = applyGroups(data, [{ name: "Nope", assetType: "savings" }], GROUP_ASSETS);
+    assert.equal(out, data);
+  });
+
+  it("first group wins when members overlap", () => {
+    const data = makeGroupData();
+    const out = applyGroups(
+      data,
+      [
+        { name: "A", symbols: ["IB1", "IB2"] },
+        { name: "B", assetType: "ibond" },
+      ],
+      GROUP_ASSETS,
+    );
+    assert.deepEqual(out.symbols, ["VTI", "A", "Home Equity"]);
+  });
+
+  it("honors symbolOrder for group names", () => {
+    const data = makeGroupData();
+    const out = applyGroups(
+      data,
+      [{ name: "I-Bonds", assetType: "ibond" }],
+      GROUP_ASSETS,
+      ["I-Bonds"],
+    );
+    // same semantics as applySymbolOrder: listed entries end up last in the array
+    assert.deepEqual(out.symbols, ["VTI", "Home Equity", "I-Bonds"]);
+    assert.deepEqual(out.chartData[0].cumulative, [1000, 1005, 1055]);
+  });
+
+  it("preserves totals across grouping", () => {
+    const data = makeGroupData();
+    rebuildCumulatives(data);
+    const out = applyGroups(data, [{ name: "I-Bonds", assetType: "ibond" }], GROUP_ASSETS);
+    for (let i = 0; i < data.chartData.length; i++) {
+      assert.equal(out.chartData[i].total, data.chartData[i].total);
+    }
+    assert.equal(out.yMax, data.yMax);
+  });
+
+  it("does not mutate the source rows", () => {
+    const data = makeGroupData();
+    rebuildCumulatives(data);
+    const before = JSON.stringify(data);
+    applyGroups(data, [{ name: "I-Bonds", assetType: "ibond" }], GROUP_ASSETS, ["I-Bonds"]);
+    assert.equal(JSON.stringify(data), before);
+  });
+
+  it("uses only the first of two groups with the same name", () => {
+    const data = makeGroupData();
+    rebuildCumulatives(data);
+    const out = applyGroups(
+      data,
+      [
+        { name: "G", symbols: ["IB1"] },
+        { name: "G", symbols: ["IB2", "Home Equity"] },
+      ],
+      GROUP_ASSETS,
+    );
+    assert.deepEqual(out.symbols, ["VTI", "G", "IB2", "Home Equity"]);
+    assert.equal(out.chartData[0].values.G, 50);
+    assert.equal(out.chartData[0].total, data.chartData[0].total);
+  });
+
+  it("skips a group whose name matches an existing symbol", () => {
+    const data = makeGroupData();
+    const out = applyGroups(data, [{ name: "Home Equity", symbols: ["IB1"] }], GROUP_ASSETS);
+    assert.equal(out, data);
+  });
+
+  it("never groups a liability symbol", () => {
+    const data = makeGroupData();
+    data.symbols.push("Loan");
+    data.liabilitySymbols = ["Loan"];
+    data.chartData[0].values.Loan = -100;
+    data.chartData[1].values.Loan = -100;
+    const out = applyGroups(data, [{ name: "G", symbols: ["IB1", "Loan"] }], GROUP_ASSETS);
+    assert.deepEqual(out.symbols, ["VTI", "G", "IB2", "Home Equity", "Loan"]);
+    assert.equal(out.chartData[0].values.G, 50);
+    assert.deepEqual(out.liabilitySymbols, ["Loan"]);
+  });
+
+  it("keeps proportional liability scaling for ungrouped liabilities", () => {
+    const data = makeGroupData();
+    data.symbols.push("Loan");
+    data.liabilitySymbols = ["Loan"];
+    data.chartData[0].values.Loan = -211; // net 844 of gross 1055 = 0.8
+    data.chartData[1].values.Loan = -211;
+    rebuildCumulatives(data);
+    const out = applyGroups(data, [{ name: "I-Bonds", assetType: "ibond" }], GROUP_ASSETS);
+    // Bands scaled by net/gross; the liability band has zero width
+    const cum = out.chartData[0].cumulative.map((v) => Math.round(v * 100) / 100);
+    assert.deepEqual(cum, [800, 840, 844, 844]);
+    assert.equal(out.chartData[0].total, data.chartData[0].total);
+    assert.equal(out.chartData[0].total, 844);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveGroups
+// ---------------------------------------------------------------------------
+
+describe("resolveGroups", () => {
+  const SYMS = ["VTI", "IB1", "IB2", "Home Equity", "Loan"];
+  const ASSETS = GROUP_ASSETS.concat([{ type: "margin_loan", name: "Loan" }]);
+
+  it("returns nothing for missing or empty groups", () => {
+    assert.deepEqual(resolveGroups(null, SYMS, ASSETS, ["Loan"]), { groups: [], issues: [] });
+    assert.deepEqual(resolveGroups([], SYMS, ASSETS, ["Loan"]), { groups: [], issues: [] });
+  });
+
+  it("lists members in symbols order, explicit and assetType combined", () => {
+    const r = resolveGroups([{ name: "G", symbols: ["Home Equity", "IB2"], assetType: "ibond" }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, [{ name: "G", members: ["IB1", "IB2", "Home Equity"] }]);
+    assert.deepEqual(r.issues, []);
+  });
+
+  it("ignores explicit symbols that are not in the data", () => {
+    const r = resolveGroups([{ name: "G", symbols: ["GONE", "IB1"] }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, [{ name: "G", members: ["IB1"] }]);
+    assert.deepEqual(r.issues, []);
+  });
+
+  it("reports duplicate names and skips the later group", () => {
+    const r = resolveGroups([{ name: "G", symbols: ["IB1"] }, { name: "G", symbols: ["IB2"] }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, [{ name: "G", members: ["IB1"] }]);
+    assert.deepEqual(r.issues, [{ kind: "duplicate", group: "G" }]);
+  });
+
+  it("reports a name that collides with a symbol and skips the group", () => {
+    const r = resolveGroups([{ name: "VTI", symbols: ["IB1"] }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, []);
+    assert.deepEqual(r.issues, [{ kind: "collision", group: "VTI" }]);
+  });
+
+  it("a skipped group claims nothing", () => {
+    const r = resolveGroups([{ name: "VTI", symbols: ["IB1"] }, { name: "G", symbols: ["IB1"] }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, [{ name: "G", members: ["IB1"] }]);
+  });
+
+  it("reports liability candidates and leaves them out", () => {
+    const r = resolveGroups([{ name: "G", symbols: ["IB1", "Loan"] }], SYMS, ASSETS, ["Loan"]);
+    assert.deepEqual(r.groups, [{ name: "G", members: ["IB1"] }]);
+    assert.deepEqual(r.issues, [{ kind: "liability", group: "G", symbol: "Loan" }]);
+  });
+
+  it("reports overlaps with the group that keeps the symbol", () => {
+    const r = resolveGroups([{ name: "A", symbols: ["IB1"] }, { name: "B", assetType: "ibond" }], SYMS, ASSETS, []);
+    assert.deepEqual(r.groups, [{ name: "A", members: ["IB1"] }, { name: "B", members: ["IB2"] }]);
+    assert.deepEqual(r.issues, [{ kind: "overlap", group: "B", symbol: "IB1", owner: "A" }]);
+  });
+
+  it("reports empty only when nothing matched at all", () => {
+    const r = resolveGroups(
+      [
+        { name: "None", assetType: "mortgage", symbols: [] },
+        { name: "A", assetType: "ibond" },
+        { name: "B", symbols: ["IB1"] }, // matched, but already claimed
+        { name: "C", assetType: "savings" },
+      ],
+      ["VTI", "IB1", "IB2"],
+      ASSETS,
+      [],
+    );
+    assert.deepEqual(r.groups, [{ name: "A", members: ["IB1", "IB2"] }]);
+    assert.deepEqual(r.issues.map((i) => i.kind + ":" + i.group), ["empty:None", "overlap:B", "empty:C"]);
   });
 });

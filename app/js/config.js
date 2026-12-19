@@ -54,6 +54,7 @@
       rebalancingConfig: null,
       marginLoanDisplay: null,
       capitalGainsMethod: null,
+      groups: null,
     };
 
     if (!cfg) return result;
@@ -103,6 +104,23 @@
     }
 
     if (Array.isArray(cfg.symbolOrder)) result.symbolOrder = cfg.symbolOrder;
+
+    // groups: bundle member symbols into meta-assets for the Overview tab
+    if (Array.isArray(cfg.groups)) {
+      var gs = [];
+      for (var gi = 0; gi < cfg.groups.length; gi++) {
+        var g = cfg.groups[gi];
+        if (!g || typeof g !== "object" || Array.isArray(g)) continue;
+        if (typeof g.name !== "string" || !g.name) continue;
+        var entry = { name: g.name, symbols: null, assetType: null };
+        if (Array.isArray(g.symbols)) {
+          entry.symbols = g.symbols.filter(function (s) { return typeof s === "string" && s; });
+        }
+        if (typeof g.assetType === "string" && g.assetType) entry.assetType = g.assetType;
+        gs.push(entry);
+      }
+      result.groups = gs;
+    }
 
     // Rebalancing: explicit section takes precedence over inline display targets
     if (cfg.rebalancing && (Array.isArray(cfg.rebalancing.categories) || cfg.rebalancing.targets)) {

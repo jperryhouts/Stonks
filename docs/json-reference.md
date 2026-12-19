@@ -161,7 +161,7 @@ Tracks Series I savings bond value using the Treasury's composite rate formula.
     "fixedRate": 0.013,
     "rates": [
       { "setDate": "2024-01-01", "semiannualInflation": 0.0197 },
-      { "setDate": "2024-07-01", "semiannualInflation": 0.0153 }
+      { "setDate": "2024-07-01", "semiannualInflation": 0.0148 }
     ]
   }
 ]
@@ -175,10 +175,37 @@ Unified configuration file. Top-level structure: an object; all fields are optio
 
 ### `symbolOrder`
 
-`string[]` — Symbols listed here are pushed to the bottom of the stacked area chart (rendered first / visually behind other symbols). Useful for stable assets like home equity or retirement accounts.
+`string[]` — Symbols listed here are moved to the top of the stacked area chart, in the order listed (the last entry is the topmost band), and appear last in the Overview detail table. Useful for keeping stable assets like home equity or retirement accounts together. Names from [`groups`](#groups) are valid entries.
 
 ```json
 "symbolOrder": ["Home Equity", "401k", "I-Bond"]
+```
+
+### `groups`
+
+`array` — Bundles member symbols into a single **meta-asset** in the **Overview tab** (stacked area chart and the asset detail table). The members' values are summed into one band/row labelled with the group name; its Shares and Price columns show "—". Other tabs (Allocation, Performance, History) are unaffected — members keep appearing as individual symbols there, including in `exposure.allocations`.
+
+Each entry is an object:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Display name of the meta-asset. Must be unique among groups and must not match an existing symbol |
+| `symbols` | string[] | no* | Explicit member symbols |
+| `assetType` | string | no* | Include every `assets.json` entry of this type (`"ibond"` or `"mortgage"`) |
+
+*At least one of `symbols` or `assetType` must be present. If both are given, their union is used. Symbols that aren't in your data are ignored.
+
+- **Position:** the group takes the chart-stack position of whichever member comes first. List the group name in `symbolOrder` to move it.
+- **Overlaps:** if a symbol matches more than one group, it stays in the first group listed.
+- **Conflicts:** the Settings editor refuses to save duplicate group names or an unknown `assetType`. In a hand-edited `config.json`, a group whose name repeats an earlier group's name, or matches an existing symbol, is ignored.
+
+Overlaps, conflicts, and groups that match nothing are reported in the banner when the app loads.
+
+```json
+"groups": [
+  { "name": "I-Bonds", "assetType": "ibond" },
+  { "name": "Cash Accounts", "symbols": ["Schwab Cash", "Fidelity Cash"] }
+]
 ```
 
 ### `chartColors`
@@ -254,7 +281,10 @@ Array of rows shown in the Allocation tab's category table and donut chart.
 
 ```json
 {
-  "symbolOrder": ["I-Bond", "401k", "Home Equity"],
+  "symbolOrder": ["I-Bonds", "401k", "Home Equity"],
+  "groups": [
+    { "name": "I-Bonds", "assetType": "ibond" }
+  ],
   "chartColors": [
     "rgb(239, 68, 68)",
     "rgb(59, 130, 246)",

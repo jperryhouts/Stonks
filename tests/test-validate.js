@@ -319,3 +319,126 @@ describe("validateData — config: symbolOrder unknown entries", () => {
     assert.deepEqual(validateData([], makeGains([]), null, market, config), []);
   });
 });
+
+// ---------------------------------------------------------------------------
+// validateData — groups
+// ---------------------------------------------------------------------------
+
+describe("validateData — groups", () => {
+  const ibondAssets = [
+    { type: "ibond", name: "IB1" },
+    { type: "ibond", name: "IB2" },
+    { type: "mortgage", name: "Home Equity" },
+  ];
+  const config = {
+    assets: ibondAssets,
+    groups: [{ name: "I-Bonds", assetType: "ibond" }],
+  };
+
+  it("no warnings for a valid group", () => {
+    const result = validateData([], makeGains([]), null, makeMarket([]), config);
+    assert.deepEqual(result, []);
+  });
+
+  it("symbolOrder may reference group names", () => {
+    const c = { ...config, symbolOrder: ["I-Bonds"] };
+    assert.deepEqual(validateData([], makeGains([]), null, makeMarket([]), c), []);
+  });
+
+  it("warns on symbolOrder entries that match neither symbol nor group", () => {
+    const c = { ...config, symbolOrder: ["GONE"] };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /GONE/);
+  });
+
+  it("warns when a group matches nothing", () => {
+    const c = { ...config, groups: [{ name: "Nope", assetType: "savings" }] };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /Nope/);
+    assert.match(result[0].text, /no matching/);
+  });
+
+  it("warns on explicit group symbols not in known symbols", () => {
+    const c = { ...config, groups: [{ name: "G", symbols: ["GONE"] }] };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /no matching/);
+  });
+
+  it("warns when group members are only in market data (never held, so not charted)", () => {
+    const c = { ...config, groups: [{ name: "Cash", symbols: ["VUSB"] }] };
+    const result = validateData([], makeGains([]), null, makeMarket(["VUSB"]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /Cash/);
+    assert.match(result[0].text, /no matching/);
+  });
+
+  it("resolves members from trades and retirement accounts", () => {
+    const trades = [{ date: "2024-01-02", symbol: "BND", price: "70", quantity: "1" }];
+    const retirement = { accounts: [{ name: "401k", proxy: "BND" }] };
+    const c = { ...config, groups: [{ name: "Safe", symbols: ["BND", "401k"] }] };
+    assert.deepEqual(validateData(trades, makeGains([]), retirement, makeMarket(["BND"]), c), []);
+  });
+
+  it("errors on duplicate group names", () => {
+    const c = {
+      ...config,
+      groups: [
+        { name: "G", symbols: ["IB1"] },
+        { name: "G", symbols: ["IB2"] },
+      ],
+    };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].level, "error");
+    assert.match(result[0].text, /duplicate group name/);
+    assert.match(result[0].text, /only the first/);
+  });
+
+  it("errors when a group name collides with a real symbol", () => {
+    const c = { ...config, groups: [{ name: "Home Equity", symbols: ["IB1"] }] };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].level, "error");
+    assert.match(result[0].text, /collides/);
+    assert.match(result[0].text, /ignored/);
+  });
+
+  it("warns when a member belongs to two groups", () => {
+    const c = {
+      ...config,
+      groups: [
+        { name: "A", symbols: ["IB1"] },
+        { name: "B", assetType: "ibond" },
+      ],
+    };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /\u201cIB1\u201d belongs to more than one group/);
+    assert.match(result[0].text, /stays in \u201cA\u201d/);
+  });
+
+  it("warns when a group includes a margin_loan liability", () => {
+    const c = {
+      assets: [...ibondAssets, { type: "margin_loan", name: "Loan" }],
+      groups: [{ name: "G", symbols: ["Loan"] }],
+    };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    // One liability warning, and no extra "no matching symbols" warning
+    assert.equal(result.length, 1);
+    assert.equal(result[0].level, "warning");
+    assert.match(result[0].text, /\u201cLoan\u201d is a liability/);
+  });
+
+  it("leaves the liability out but keeps the rest of the group", () => {
+    const c = {
+      assets: [...ibondAssets, { type: "margin_loan", name: "Loan" }],
+      groups: [{ name: "G", symbols: ["Loan"], assetType: "ibond" }],
+    };
+    const result = validateData([], makeGains([]), null, makeMarket([]), c);
+    assert.equal(result.length, 1);
+    assert.match(result[0].text, /left out of the group/);
+  });
+});

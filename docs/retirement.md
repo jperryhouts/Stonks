@@ -101,7 +101,7 @@ Without contributions, the app would treat the entire account value as investmen
 
 Once interpolated, retirement account values are treated like any other symbol:
 
-- **Overview tab**: included in the stacked area chart. Order controlled by `symbolOrder` in `config.json` (retirement accounts are typically placed at the bottom of the stack).
+- **Overview tab**: included in the stacked area chart. Order controlled by `symbolOrder` in `config.json` (listed symbols move to the top of the stack).
 - **Allocation tab**: included in exposure calculations via fractional allocations (see [Exposure Tracking](exposure.md)). A 401k in a target-date fund can be split across Domestic, International, and Bond categories.
 - **Performance tab**: TWR and XIRR return metrics are computed here — contributions are the cash flows (see [Return metrics](#return-metrics)).
 - **History tab**: three sub-tabs:

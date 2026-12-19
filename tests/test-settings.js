@@ -236,3 +236,137 @@ describe("validateAssets", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// validateConfig — groups
+// ---------------------------------------------------------------------------
+
+describe("validateConfig - groups", () => {
+  it("accepts valid groups (symbols, assetType, union)", () => {
+    assert.equal(
+      validateConfig({
+        groups: [
+          { name: "I-Bonds", assetType: "ibond" },
+          { name: "Bonds", symbols: ["BND", "VUSB"] },
+          { name: "All", symbols: ["BND"], assetType: "ibond" },
+        ],
+      }),
+      null,
+    );
+  });
+
+  it("accepts a single-member group", () => {
+    assert.equal(validateConfig({ groups: [{ name: "G", symbols: ["X"] }] }), null);
+  });
+
+  it("rejects groups that is not an array", () => {
+    assert.match(validateConfig({ groups: "ibond" }), /must be an array/);
+  });
+
+  it("rejects group entries that are not objects", () => {
+    assert.match(validateConfig({ groups: ["ibond"] }), /must be an object/);
+  });
+
+  it("rejects group without name", () => {
+    assert.match(validateConfig({ groups: [{ assetType: "ibond" }] }), /name/);
+  });
+
+  it("rejects duplicate group names", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", symbols: ["A"] }, { name: "G", symbols: ["B"] }] }),
+      /duplicate group name/,
+    );
+  });
+
+  it("rejects group with neither symbols nor assetType", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G" }] }),
+      /must specify symbols, assetType, or both/,
+    );
+  });
+
+  it("rejects empty symbols array with no assetType", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", symbols: [] }] }),
+      /must specify symbols, assetType, or both/,
+    );
+  });
+
+  it("rejects non-string symbols entries", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", symbols: [42] }] }),
+      /symbols\[0\]: must be a string/,
+    );
+  });
+
+  it("rejects non-string assetType", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", assetType: 7 }] }),
+      /assetType/,
+    );
+  });
+
+  it("rejects empty assetType", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", assetType: "" }] }),
+      /assetType: must be a non-empty string/,
+    );
+  });
+
+  it("rejects an unknown assetType", () => {
+    assert.match(
+      validateConfig({ groups: [{ name: "G", assetType: "ibonds" }] }),
+      /groups\[0\]\.assetType: unknown asset type "ibonds"/,
+    );
+  });
+
+  it("accepts every asset type the assets validator accepts", () => {
+    for (const type of ["mortgage", "ibond", "margin_loan"]) {
+      assert.equal(validateConfig({ groups: [{ name: "G", assetType: type }] }), null);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// client-side _validateConfigJson — groups
+// ---------------------------------------------------------------------------
+
+const { _validateConfigJson } = require("../app/js/settings.js");
+
+describe("validateConfigJson - groups", () => {
+  it("returns no issues for valid groups", () => {
+    assert.deepEqual(
+      _validateConfigJson({ groups: [{ name: "I-Bonds", assetType: "ibond" }] }),
+      [],
+    );
+  });
+
+  it("reports non-array groups", () => {
+    const issues = _validateConfigJson({ groups: {} });
+    assert.deepEqual(issues, ["groups: must be an array"]);
+  });
+
+  it("reports an unknown assetType", () => {
+    assert.deepEqual(
+      _validateConfigJson({ groups: [{ name: "G", assetType: "ibonds" }] }),
+      ['groups[0].assetType: unknown asset type "ibonds"'],
+    );
+  });
+
+  it("reports missing selector", () => {
+    const issues = _validateConfigJson({ groups: [{ name: "G" }] });
+    assert.equal(issues.length, 1);
+    assert.match(issues[0], /must specify symbols, assetType, or both/);
+  });
+
+  it("reports duplicate names and type errors together", () => {
+    const issues = _validateConfigJson({
+      groups: [
+        { name: "G", symbols: ["A"] },
+        { name: "G", symbols: [1] },
+      ],
+    });
+    assert.ok(issues.some((i) => /duplicate group name/.test(i)));
+    assert.ok(issues.some((i) => /must be a string/.test(i)));
+  });
+});

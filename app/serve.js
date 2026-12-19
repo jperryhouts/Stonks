@@ -700,6 +700,9 @@ function isValidColorString(s) {
     return false;
 }
 
+/** Asset types accepted in assets.json (and as a config group's assetType). */
+const ASSET_TYPES = new Set(["mortgage", "ibond", "margin_loan"]);
+
 function validateConfig(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj))
         return "Expected a non-null object";
@@ -723,6 +726,31 @@ function validateConfig(obj) {
         for (let i = 0; i < obj.symbolOrder.length; i++) {
             if (typeof obj.symbolOrder[i] !== "string")
                 return `symbolOrder[${i}]: must be a string`;
+        }
+    }
+    if (obj.groups !== undefined) {
+        if (!Array.isArray(obj.groups)) return "groups must be an array";
+        const groupNames = new Set();
+        for (let i = 0; i < obj.groups.length; i++) {
+            const g = obj.groups[i];
+            if (!g || typeof g !== "object" || Array.isArray(g)) return `groups[${i}]: must be an object`;
+            if (typeof g.name !== "string" || !g.name) return `groups[${i}].name: must be a non-empty string`;
+            if (groupNames.has(g.name)) return `groups[${i}]: duplicate group name "${g.name}"`;
+            groupNames.add(g.name);
+            let hasSelector = false;
+            if (g.symbols !== undefined) {
+                if (!Array.isArray(g.symbols)) return `groups[${i}].symbols: must be an array`;
+                for (let j = 0; j < g.symbols.length; j++) {
+                    if (typeof g.symbols[j] !== "string") return `groups[${i}].symbols[${j}]: must be a string`;
+                }
+                hasSelector = g.symbols.length > 0;
+            }
+            if (g.assetType !== undefined) {
+                if (typeof g.assetType !== "string" || !g.assetType) return `groups[${i}].assetType: must be a non-empty string`;
+                if (!ASSET_TYPES.has(g.assetType)) return `groups[${i}].assetType: unknown asset type "${g.assetType}"`;
+                hasSelector = true;
+            }
+            if (!hasSelector) return `groups[${i}]: must specify symbols, assetType, or both`;
         }
     }
     if (obj.exposure !== undefined) {
@@ -778,10 +806,9 @@ function validateConfig(obj) {
 /** Validate assets array. Returns error string or null. */
 function validateAssets(arr) {
     if (!Array.isArray(arr)) return "Expected an array";
-    const VALID_TYPES = new Set(["mortgage", "ibond", "margin_loan"]);
     for (let i = 0; i < arr.length; i++) {
         const entry = arr[i];
-        if (!entry.type || !VALID_TYPES.has(entry.type))
+        if (!entry.type || !ASSET_TYPES.has(entry.type))
             return `Entry ${i}: unknown type "${entry.type}"`;
         if (!entry.name) return `Entry ${i}: name is required`;
         if (entry.type === "mortgage") {

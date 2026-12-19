@@ -196,7 +196,8 @@ Target percentages should sum to 100. Only display rows with a `target` field pa
 }
 ```
 
-- **`symbolOrder`**: symbols listed here are rendered at the bottom of the stacked area chart (visually "behind" other symbols). Useful for pushing stable assets like home equity or retirement accounts to the base of the chart.
+- **`symbolOrder`**: symbols listed here are moved to the top of the stacked area chart, in the order listed (the last entry is the topmost band), and appear last in the Overview detail table. Useful for keeping stable assets like home equity or retirement accounts together. Group names (see `groups`) may be listed too.
+- **`groups`**: bundles member symbols into a single meta-asset in the **Overview tab** only (e.g. all `"ibond"` assets shown as one "I-Bonds" band/row). Each entry needs a `name` plus `symbols` (explicit list) and/or `assetType` (match `assets.json` entries). See [JSON reference](json-reference.md#groups).
 - **`capitalGains.defaultMethod`**: `"FIFO"` — default lot matching method for gains tracking. Individual sell trades can also specify a `lotDate` field to select a specific purchase lot by date. See [Transaction Log](trades.md) for details.
 - **`chartColors`**: chart color palette. Colors cycle when there are more symbols than entries.
 

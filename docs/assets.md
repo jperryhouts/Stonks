@@ -121,7 +121,7 @@ This penny rounding is faithful to how TreasuryDirect actually computes values. 
 Given the demo I-bond:
 - Purchase: $5,000 on 2024-01-01 (200 units of $25)
 - Fixed rate: 1.3%
-- Semiannual inflation: 1.97% (Jan 2024 rate)
+- Semiannual inflation: 1.97% (set November 1, 2023, so it applies to the bond's first 6 months)
 
 Composite rate:
 
@@ -144,11 +144,21 @@ unitValue = round(25.00 × 1.026328, 2) = $25.66
 totalValue = 200 × $25.66 = $5,132.00
 ```
 
-After the second 6-month period (January 2025), using the same rate:
+For the second 6-month period the bond uses the next rate in its `rates` list, 1.48% (set May 1, 2024):
 
 ```
-unitValue = round(25.66 × 1.026328, 2) = $26.34
-totalValue = 200 × $26.34 = $5,268.00
+composite = 0.013 + (2 × 0.0148) + (0.013 × 0.0148)
+          = 0.013 + 0.0296 + 0.0001924
+          = 0.0427924 (4.28%)
+
+semiannualGrowth = 1 + 0.0427924 / 2 = 1.0213962
+```
+
+After the second 6-month period (January 2025):
+
+```
+unitValue = round(25.66 × 1.0213962, 2) = $26.21
+totalValue = 200 × $26.21 = $5,242.00
 ```
 
 ### Updating inflation rates
@@ -163,8 +173,8 @@ When the Treasury announces new semiannual rates, add them to the `rates` array:
 {
   "rates": [
     { "setDate": "2024-01-01", "semiannualInflation": 0.0197 },
-    { "setDate": "2024-07-01", "semiannualInflation": 0.0153 },
-    { "setDate": "2025-01-01", "semiannualInflation": 0.0121 }
+    { "setDate": "2024-07-01", "semiannualInflation": 0.0148 },
+    { "setDate": "2025-01-01", "semiannualInflation": 0.0095 }
   ]
 }
 ```
@@ -195,3 +205,15 @@ Deterministic assets participate in the exposure system like any other symbol. A
 ```
 
 If you don't add an `exposure.allocations` entry for a deterministic asset, it will appear in the chart but not in the Allocation tab's rebalancing tool — which is usually the right behavior for illiquid assets like home equity that you can't trade to rebalance.
+
+## Showing several assets as one
+
+Each I-bond (or mortgage) gets its own band in the Overview chart. If you hold several, you can show them as a single band and detail row by adding a group to `config.json`:
+
+```json
+"groups": [
+  { "name": "I-Bonds", "assetType": "ibond" }
+]
+```
+
+Grouping only changes the Overview tab: the History and Allocation tabs still list each asset separately, so each one still needs its own `exposure.allocations` entry. See [`groups`](json-reference.md#groups) for the full rules.

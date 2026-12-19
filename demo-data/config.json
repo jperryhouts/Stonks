@@ -1,5 +1,8 @@
 {
-  "symbolOrder": ["I-Bond", "401k", "Home Equity"],
+  "symbolOrder": ["I-Bonds", "401k", "Home Equity"],
+  "groups": [
+    { "name": "I-Bonds", "assetType": "ibond" }
+  ],
   "chartColors": [
     "#ef4444", "#3b82f6", "#f59e0b", "#76b900",
     "#a855f7", "#14b8a6", "#ec4899", "#eab308"
@@ -14,7 +17,8 @@
       "VXUS": { "International": 1.0 },
       "BND": { "Bonds": 1.0 },
       "401k": { "NVDA": 0.05025, "Domestic (ex-NVDA)": 0.69975, "International": 0.25 },
-      "I-Bond": { "Bonds": 1.0 }
+      "I-Bond": { "Bonds": 1.0 },
+      "I-Bond 2": { "Bonds": 1.0 }
     },
     "display": [
       { "name": "Domestic Stock", "color": "#3b82f6", "subcategories": "NVDA, Domestic (ex-NVDA)" },

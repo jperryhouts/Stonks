@@ -22,6 +22,7 @@ var COLORS = [
 var EXPOSURE_MAP = {};
 var EXPOSURE_DISPLAY = [];
 var SYMBOL_ORDER = [];
+var GROUPS = null;
 var REBALANCING_CONFIG = { categories: [], targets: {}, tradeable: null };
 var MARGIN_LOAN_DISPLAY = "proportional";
 var GAINS_WINDOW = "YTD";
@@ -127,7 +128,10 @@ async function loadConfig() {
     if (parsed.colors) COLORS = parsed.colors;
     if (parsed.exposureMap) EXPOSURE_MAP = parsed.exposureMap;
     if (parsed.exposureDisplay) EXPOSURE_DISPLAY = parsed.exposureDisplay;
-    if (parsed.symbolOrder) SYMBOL_ORDER = parsed.symbolOrder;
+    // Assigned unconditionally so removing the key in Settings takes effect
+    // on reload instead of leaving the previous value in place.
+    SYMBOL_ORDER = parsed.symbolOrder || [];
+    GROUPS = parsed.groups;
     if (parsed.rebalancingConfig) REBALANCING_CONFIG = parsed.rebalancingConfig;
     if (parsed.marginLoanDisplay) MARGIN_LOAN_DISPLAY = parsed.marginLoanDisplay;
   } catch (e) {
@@ -141,6 +145,7 @@ var niceMax = Portfolio.niceMax;
 var filterData = Portfolio.filterData;
 var rebuildCumulatives = Portfolio.rebuildCumulatives;
 var applySymbolOrder = Portfolio.applySymbolOrder;
+var applyGroups = Portfolio.applyGroups;
 
 // Retirement account interpolation — loaded from js/retirement.js via Portfolio namespace
 var mergeRetirement = Portfolio.mergeRetirement;
@@ -2806,6 +2811,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   mergeRetirement(fullData, retirement, market);
   mergeAssets(fullData, assets, market);
   applySymbolOrder(fullData, SYMBOL_ORDER);
+  var overviewData = applyGroups(fullData, GROUPS, assets, SYMBOL_ORDER);
   var gainsData = null;
   if (fullData.chartData.length < 2) {
     document.body.classList.remove("loading");
@@ -2816,7 +2822,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   var select = document.getElementById("time-window");
   var prevYearOpt = document.getElementById("prev-year-option");
   if (prevYearOpt) prevYearOpt.textContent = String(new Date().getFullYear() - 1);
-  var state = { data: filterData(fullData, select.value) };
+  var state = { data: filterData(overviewData, select.value) };
 
   var canvas = document.getElementById("chart");
   var wrap = document.getElementById("chart-wrap");
@@ -2874,9 +2880,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         mergeRetirement(fullData, retirement, market);
         mergeAssets(fullData, assets, market);
         applySymbolOrder(fullData, SYMBOL_ORDER);
+        overviewData = applyGroups(fullData, GROUPS, assets, SYMBOL_ORDER);
         gainsData = computeGains(trades || [], market || []);
         if (fullData.chartData.length < 2) return;
-        state.data = filterData(fullData, select.value);
+        state.data = filterData(overviewData, select.value);
         drawChart(chartRef, state.data, null);
         updateTitle();
         updateDetail(state.data, state.data.chartData.length - 1);
@@ -2888,7 +2895,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         buildGainsPanel(gainsData, fullData, trades, retirement, assets);
         buildAllocationPanel(fullData, EXPOSURE_MAP, REBALANCING_CONFIG, EXPOSURE_DISPLAY);
         buildSettingsPanel(document.getElementById("panel-settings"), reloadAllData);
-        showBanner(Portfolio.validateData(trades, gainsData, retirement, market, { exposureMap: EXPOSURE_MAP, symbolOrder: SYMBOL_ORDER, assets: assets }));
+        showBanner(Portfolio.validateData(trades, gainsData, retirement, market, { exposureMap: EXPOSURE_MAP, symbolOrder: SYMBOL_ORDER, assets: assets, groups: GROUPS }));
       });
   }
 
@@ -2965,10 +2972,11 @@ document.addEventListener("DOMContentLoaded", async function () {
         mergeRetirement(fullData, retirement, market);
         mergeAssets(fullData, assets, market);
         applySymbolOrder(fullData, SYMBOL_ORDER);
+        overviewData = applyGroups(fullData, GROUPS, assets, SYMBOL_ORDER);
         gainsData = computeGains(trades || [], market || []);
 
         if (fullData.chartData.length < 2) return;
-        state.data = filterData(fullData, select.value);
+        state.data = filterData(overviewData, select.value);
 
         drawChart(chartRef, state.data, null);
         updateTitle();
@@ -3021,7 +3029,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         setTimeout(function () {
           buildAllocationPanel(fullData, EXPOSURE_MAP, REBALANCING_CONFIG, EXPOSURE_DISPLAY);
           buildSettingsPanel(document.getElementById("panel-settings"), reloadAllData);
-          showBanner(Portfolio.validateData(trades, gainsData, retirement, market, { exposureMap: EXPOSURE_MAP, symbolOrder: SYMBOL_ORDER, assets: assets }));
+          showBanner(Portfolio.validateData(trades, gainsData, retirement, market, { exposureMap: EXPOSURE_MAP, symbolOrder: SYMBOL_ORDER, assets: assets, groups: GROUPS }));
         }, 0);
       }, 0);
     }, 0);
@@ -3036,7 +3044,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
 
   select.addEventListener("change", function () {
-    state.data = filterData(fullData, select.value);
+    state.data = filterData(overviewData, select.value);
     drawChart(chartRef, state.data, null);
     updateTitle();
     updateDetail(state.data, state.data.chartData.length - 1);

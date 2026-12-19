@@ -20,8 +20,21 @@
     "fixedRate": 0.013,
     "rates": [
       { "setDate": "2024-01-01", "semiannualInflation": 0.0197 },
-      { "setDate": "2024-07-01", "semiannualInflation": 0.0177 },
-      { "setDate": "2025-01-01", "semiannualInflation": 0.0090 }
+      { "setDate": "2024-07-01", "semiannualInflation": 0.0148 },
+      { "setDate": "2025-01-01", "semiannualInflation": 0.0095 },
+      { "setDate": "2025-07-01", "semiannualInflation": 0.0143 },
+      { "setDate": "2026-01-01", "semiannualInflation": 0.0156 }
+    ]
+  },
+  {
+    "type": "ibond",
+    "name": "I-Bond 2",
+    "purchaseDate": "2025-05-01",
+    "purchaseValue": 2500,
+    "fixedRate": 0.011,
+    "rates": [
+      { "setDate": "2025-05-01", "semiannualInflation": 0.0143 },
+      { "setDate": "2025-11-01", "semiannualInflation": 0.0156 }
     ]
   }
 ]

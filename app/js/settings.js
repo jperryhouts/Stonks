@@ -15,6 +15,9 @@
   // Client-side validators
   // ---------------------------------------------------------------------------
 
+  // Asset types accepted in assets.json (and as a config group's assetType)
+  var ASSET_TYPES = ["mortgage", "ibond", "margin_loan"];
+
   /**
    * Validate a parsed config.json object.
    * @param {*} obj
@@ -56,6 +59,56 @@
         for (var si = 0; si < obj.symbolOrder.length; si++) {
           if (typeof obj.symbolOrder[si] !== "string") {
             issues.push("symbolOrder[" + si + "]: must be a string");
+          }
+        }
+      }
+    }
+
+    // groups (optional array of { name, symbols?, assetType? })
+    if (obj.groups !== undefined) {
+      if (!Array.isArray(obj.groups)) {
+        issues.push("groups: must be an array");
+      } else {
+        var groupNames = {};
+        for (var gi2 = 0; gi2 < obj.groups.length; gi2++) {
+          var gentry = obj.groups[gi2];
+          if (!gentry || typeof gentry !== "object" || Array.isArray(gentry)) {
+            issues.push("groups[" + gi2 + "]: must be an object");
+            continue;
+          }
+          if (typeof gentry.name !== "string" || !gentry.name) {
+            issues.push("groups[" + gi2 + "]: must have name (string)");
+          } else if (groupNames[gentry.name]) {
+            issues.push("groups[" + gi2 + "]: duplicate group name \u201c" + gentry.name + "\u201d");
+          } else {
+            groupNames[gentry.name] = true;
+          }
+          var hasSymbols = false;
+          if (gentry.symbols !== undefined) {
+            if (!Array.isArray(gentry.symbols)) {
+              issues.push("groups[" + gi2 + "].symbols: must be an array of strings");
+            } else {
+              hasSymbols = gentry.symbols.length > 0;
+              for (var gsi = 0; gsi < gentry.symbols.length; gsi++) {
+                if (typeof gentry.symbols[gsi] !== "string") {
+                  issues.push("groups[" + gi2 + "].symbols[" + gsi + "]: must be a string");
+                }
+              }
+            }
+          }
+          var hasAssetType = false;
+          if (gentry.assetType !== undefined) {
+            if (typeof gentry.assetType !== "string" || !gentry.assetType) {
+              issues.push("groups[" + gi2 + "].assetType: must be a non-empty string");
+            } else {
+              hasAssetType = true;
+              if (ASSET_TYPES.indexOf(gentry.assetType) === -1) {
+                issues.push("groups[" + gi2 + "].assetType: unknown asset type \"" + gentry.assetType + "\"");
+              }
+            }
+          }
+          if (!hasSymbols && !hasAssetType) {
+            issues.push("groups[" + gi2 + "]: must specify symbols, assetType, or both");
           }
         }
       }
@@ -145,7 +198,6 @@
     if (!Array.isArray(arr)) {
       return ["Expected an array"];
     }
-    var KNOWN_TYPES = ["mortgage", "ibond", "margin_loan"];
     for (var i = 0; i < arr.length; i++) {
       var entry = arr[i];
       if (!entry || typeof entry !== "object") {
@@ -159,7 +211,7 @@
         issues.push("Entry " + i + ": missing name (string)");
       }
       if (typeof entry.type === "string") {
-        if (KNOWN_TYPES.indexOf(entry.type) === -1) {
+        if (ASSET_TYPES.indexOf(entry.type) === -1) {
           issues.push("Entry " + i + ": unknown type \"" + entry.type + "\"");
         } else if (entry.type === "mortgage") {
           var mortgageFields = ["purchaseDate", "homeValue", "downPayment", "loanTermYears", "annualRate"];
