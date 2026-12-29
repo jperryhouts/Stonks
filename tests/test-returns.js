@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { computeReturns } = require("../app/js/returns.js");
+const { assetCashFlows, computeReturns } = require("../app/js/returns.js");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -8,7 +8,7 @@ const { computeReturns } = require("../app/js/returns.js");
 
 function days(n) {
   const d = new Date("2024-01-01");
-  d.setDate(d.getDate() + n);
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
 
@@ -566,5 +566,164 @@ describe("computeReturns xirrCumulative", () => {
       xirrCumulative > xirr,
       `cumulative (${xirrCumulative}) should exceed annualized xirr (${xirr}) for a 2-year window`
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Donations
+// ---------------------------------------------------------------------------
+
+describe("computeReturns donations", () => {
+  it("donating shares from a flat portfolio is 0% for both TWR and XIRR", () => {
+    const cd = linearChart(1000, 1000, 365).map((e, i) => ({ date: e.date, total: i >= 180 ? 500 : 1000 }));
+    const trades = [{ date: days(180), symbol: "VTI", price: "500", quantity: "1", type: "donate" }];
+    const { twr, xirr } = computeReturns(cd, trades, days(0), days(365));
+    assert.ok(close(twr, 0), `twr ${twr}`);
+    assert.ok(close(xirr, 0), `xirr ${xirr}`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// assets.json cash flows
+// ---------------------------------------------------------------------------
+
+describe("assetCashFlows", () => {
+  const loan = (balances) => ({ type: "margin_loan", name: "Loan", balances });
+
+  it("returns nothing for missing assets or mortgages", () => {
+    assert.deepEqual(assetCashFlows(null), []);
+    assert.deepEqual(assetCashFlows([{ type: "mortgage", name: "Home", purchaseDate: days(0), downPayment: 1 }]), []);
+  });
+
+  it("emits a buy for an I-bond purchase", () => {
+    assert.deepEqual(
+      assetCashFlows([{ type: "ibond", name: "I-Bond", purchaseDate: days(5), purchaseValue: 2500 }]),
+      [{ date: days(5), symbol: "I-Bond", type: "buy", quantity: "1", price: "2500" }]
+    );
+  });
+
+  it("emits loan balance changes in date order, skipping unchanged balances", () => {
+    const flows = assetCashFlows([loan([
+      { date: days(20), amount: "200" },
+      { date: days(5), amount: "500" },
+      { date: days(10), amount: "500" },
+    ])]);
+    assert.deepEqual(flows.map((f) => [f.date, f.type, f.price]), [
+      [days(5), "sell", "500"],
+      [days(20), "buy", "300"],
+    ]);
+  });
+
+  it("an I-bond purchase does not count as a gain in an aggregate", () => {
+    const cd = linearChart(1000, 1000, 365).map((e, i) => ({ date: e.date, total: i >= 100 ? 1500 : 1000 }));
+    const flows = assetCashFlows([{ type: "ibond", name: "I-Bond", purchaseDate: days(100), purchaseValue: 500 }]);
+    const { twr, xirr } = computeReturns(cd, flows, days(0), days(365));
+    assert.ok(close(twr, 0), `twr ${twr}`);
+    assert.ok(close(xirr, 0), `xirr ${xirr}`);
+  });
+
+  it("borrowing to buy stock, then repaying, is 0% on flat prices", () => {
+    // Day 100: borrow 500 and buy 500 of stock (net 1000). Day 200: repay from outside cash (net 1500).
+    const cd = linearChart(1000, 1000, 365).map((e, i) => ({ date: e.date, total: i >= 200 ? 1500 : 1000 }));
+    const trades = [{ date: days(100), symbol: "VTI", price: "500", quantity: "1", type: "buy" }]
+      .concat(assetCashFlows([loan([{ date: days(100), amount: 500 }, { date: days(200), amount: 0 }])]));
+    const { twr, xirr } = computeReturns(cd, trades, days(0), days(365));
+    assert.ok(close(twr, 0), `twr ${twr}`);
+    assert.ok(close(xirr, 0), `xirr ${xirr}`);
+  });
+
+  it("XIRR ignores a flow after the last chart date in the window", () => {
+    const cd = linearChart(1000, 1100, 363);
+    const flows = assetCashFlows([{ type: "ibond", name: "I-Bond", purchaseDate: days(364), purchaseValue: 500 }]);
+    const base = computeReturns(cd, [], days(0), days(365));
+    assert.equal(computeReturns(cd, flows, days(0), days(365)).xirr, base.xirr);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Holdings acquired mid-window
+// ---------------------------------------------------------------------------
+
+describe("computeReturns measures mid-window holdings from when they were acquired", () => {
+  // Nothing until day 183, then 1000 growing linearly to 1100 on day 365 (182 days held)
+  const cd = linearChart(0, 0, 365).map((e, i) => ({
+    date: e.date, total: i < 183 ? 0 : 1000 + 100 * (i - 183) / 182,
+  }));
+  const buy = (n, price) => ({ date: days(n), symbol: "X", price: String(price), quantity: "1", type: "buy" });
+  const annual = Math.pow(1.1, 365 / 182) - 1;
+
+  it("cumulative is the return actually earned and annualized uses the held period", () => {
+    const r = computeReturns(cd, [buy(183, 1000)], days(0), days(365));
+    assert.ok(close(r.twrCumulative, 0.1), `twrCumulative ${r.twrCumulative}`);
+    assert.ok(close(r.xirrCumulative, 0.1), `xirrCumulative ${r.xirrCumulative}`);
+    assert.ok(close(r.twr, annual), `twr ${r.twr}`);
+    assert.ok(close(r.xirr, annual), `xirr ${r.xirr}`);
+  });
+
+  it("gives the same result as a window starting on the purchase date", () => {
+    const wide = computeReturns(cd, [buy(183, 1000)], days(0), days(365));
+    const narrow = computeReturns(cd, [buy(183, 1000)], days(183), days(365));
+    for (const k of Object.keys(wide)) assert.ok(close(wide[k], narrow[k]), `${k}: ${wide[k]} vs ${narrow[k]}`);
+  });
+
+  it("does not depend on the order of the cash flows", () => {
+    const cd2 = cd.map((e, i) => ({ date: e.date, total: e.total + (i >= 300 ? 500 : 0) }));
+    const a = computeReturns(cd2, [buy(183, 1000), buy(300, 500)], days(0), days(365));
+    const b = computeReturns(cd2, [buy(300, 500), buy(183, 1000)], days(0), days(365));
+    assert.ok(close(a.xirrCumulative, b.xirrCumulative), `${a.xirrCumulative} vs ${b.xirrCumulative}`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Holdings sold off mid-window
+// ---------------------------------------------------------------------------
+
+describe("computeReturns stops measuring when a holding is sold off", () => {
+  const span = (a, b) => (new Date(days(b)) - new Date(days(a))) / 86400000;
+  const trade = (type, n, price) => ({ date: days(n), symbol: "X", price: String(price), quantity: "1", type });
+  // Worth 1000 on day `from`, growing linearly toward 1100, sold for 1100 on day `to`
+  const chart = (from, to) => linearChart(0, 0, 365).map((e, i) => ({
+    date: e.date, total: i < from || i >= to ? 0 : 1000 + 100 * (i - from) / (to - from),
+  }));
+
+  function check(r, heldDays) {
+    const annual = Math.pow(1.1, 365 / heldDays) - 1;
+    assert.ok(close(r.twrCumulative, 0.1), `twrCumulative ${r.twrCumulative}`);
+    assert.ok(close(r.xirrCumulative, 0.1), `xirrCumulative ${r.xirrCumulative}`);
+    assert.ok(close(r.twr, annual), `twr ${r.twr} vs ${annual}`);
+    assert.ok(close(r.xirr, annual), `xirr ${r.xirr} vs ${annual}`);
+  }
+
+  it("held at window start, sold on day 30", () => {
+    check(computeReturns(chart(0, 30), [trade("sell", 30, 1100)], days(0), days(365)), span(0, 30));
+  });
+
+  it("quick losses report the loss actually taken", () => {
+    for (const [held, end] of [[5, 900], [5, 700], [30, 700]]) {
+      const cd = linearChart(0, 0, 365).map((e, i) => ({ date: e.date, total: i >= 40 && i < 40 + held ? 1000 : 0 }));
+      const r = computeReturns(cd, [trade("buy", 40, 1000), trade("sell", 40 + held, end)], days(0), days(365));
+      assert.ok(close(r.twrCumulative, end / 1000 - 1), `twrCumulative ${r.twrCumulative}`);
+      assert.ok(close(r.xirrCumulative, end / 1000 - 1), `xirrCumulative ${r.xirrCumulative} for ${end} in ${held}d`);
+    }
+  });
+
+  it("donated instead of sold", () => {
+    check(computeReturns(chart(0, 30), [trade("donate", 30, 1100)], days(0), days(365)), span(0, 30));
+  });
+
+  it("bought and sold inside the window", () => {
+    const trades = [trade("buy", 40, 1000), trade("sell", 100, 1100)];
+    check(computeReturns(chart(40, 100), trades, days(0), days(365)), span(40, 100));
+  });
+
+  it("sold on the last day of the window", () => {
+    check(computeReturns(chart(0, 365), [trade("sell", 365, 1100)], days(0), days(365)), span(0, 365));
+  });
+
+  it("a partial sale still measures to the end of the window", () => {
+    const cd = linearChart(1000, 1000, 365).map((e, i) => ({ date: e.date, total: i < 30 ? 1000 : i < 365 ? 500 : 550 }));
+    const r = computeReturns(cd, [trade("sell", 30, 500)], days(0), days(365));
+    assert.ok(close(r.twr, Math.pow(1.1, 365 / span(0, 365)) - 1), `twr ${r.twr}`);
+    assert.ok(close(r.xirrCumulative, Math.pow(1 + r.xirr, span(0, 365) / 365) - 1));
   });
 });

@@ -191,6 +191,10 @@ unitValue = round(unitValue × semiannualGrowth^(months/6), 2)
 
 This gives a smooth daily value rather than a step function that only changes every 6 months.
 
+### Return metrics
+
+I-bonds are part of the **Investments** row in the Performance tab's Returns table. The purchase counts as a deposit of `purchaseValue` on `purchaseDate`, so only the interest shows up as return. You don't need to add a matching entry to `trades.json`. See [Return Metrics](trades.md#return-metrics).
+
 ## Exposure integration
 
 Deterministic assets participate in the exposure system like any other symbol. Add allocation entries to `config.json`:

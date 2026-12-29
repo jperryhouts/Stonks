@@ -28,7 +28,7 @@ Source of truth for your transaction history. Top-level structure: an array of t
 - `buy` — adds shares; the default when `type` is omitted
 - `sell` — removes shares; FIFO lot matching unless `lotDate` specifies a particular purchase lot
 - `drip` — adds shares as organic income (dividend reinvestment); excluded from XIRR external-capital flows so it doesn't inflate return metrics
-- `donate` — removes shares; tracked separately in the Performance tab's Donations table
+- `donate` — removes shares; tracked separately in the Performance tab's Donations table; counts as a withdrawal in XIRR/TWR (same direction as a `sell`)
 - `dividend` — a cash dividend that was **not** reinvested; adds no shares and generates no capital gain, but counts as investor income in XIRR/TWR (same direction as a `sell`) and appears in the Performance tab's Dividend Income table alongside `drip` entries
 
 **Example showing all five types:**

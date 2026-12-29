@@ -159,6 +159,7 @@ var mergeAssets = Portfolio.mergeAssets;
 var computeGains = Portfolio.computeGains;
 
 // Return metrics — loaded from js/returns.js via Portfolio namespace
+var assetCashFlows = Portfolio.assetCashFlows;
 var computeReturns = Portfolio.computeReturns;
 
 // UI utilities — loaded from js/ui-utils.js via Portfolio namespace
@@ -1308,7 +1309,8 @@ function buildGainsPanel(gainsData, data, trades, retirement, assets) {
         return result;
       }
 
-      var mbt = trades || [];
+      // I-bonds and margin loans live in assets.json, so their cash flows aren't in trades
+      var mbt = (trades || []).concat(assetCashFlows(assets));
       var mgroups = [{ name: "Investments", symbols: brokerageSymbols, trades: mbt }];
       if (retirement && retirement.accounts) {
         for (var mgi = 0; mgi < retirement.accounts.length; mgi++) {

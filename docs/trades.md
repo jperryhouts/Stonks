@@ -33,7 +33,7 @@ The `type` field determines the transaction type. Quantity is always positive â€
 { "date": "2024-09-20", "symbol": "VTI", "price": "278.50", "quantity": "0.12", "type": "drip" }
 ```
 
-**Charitable donations** â€” `type: "donate"` tracks donated shares separately in the Performance tab:
+**Charitable donations** â€” `type: "donate"` tracks donated shares separately in the Performance tab. In return metrics (TWR/XIRR) a donation is a withdrawal at the donated value, so giving shares away does not look like a loss:
 ```json
 { "date": "2024-12-01", "symbol": "VTI", "price": "290.00", "quantity": "2", "type": "donate" }
 ```
@@ -44,6 +44,28 @@ The `type` field determines the transaction type. Quantity is always positive â€
 ```
 
 You can also add a `note` field to any trade for your own reference â€” it's displayed in the Trades sub-tab but doesn't affect calculations.
+
+## Return Metrics
+
+The **Returns** table on the Performance tab shows two measures for each row:
+
+- **TWR** (time-weighted) compounds daily returns with deposits and withdrawals removed. It measures how the holdings performed, regardless of when you added money.
+- **XIRR** (money-weighted) is the single annual rate that explains your actual cash flows, so the timing and size of your purchases matter.
+
+The **Investments** row covers everything except retirement accounts and mortgages. It is not a sum or average of the rows beneath it: the app adds up the holdings' daily dollar values, pools their cash flows, and computes TWR and XIRR on that combined series as if it were one holding. Larger holdings therefore carry more weight.
+
+Each is shown annualized and as a cumulative total. If something was first bought partway through the selected window, its returns are measured from the purchase rather than from the start of the window. Likewise, if you sold (or donated) all of it, measurement stops at that point rather than at the end of the window. If you sold everything and bought back in later, the gap in between counts as time held.
+
+Annualized figures for short holding periods can look extreme, because a few days of movement is projected over a full year.
+
+| Event | Effect on return metrics |
+|-------|--------------------------|
+| `buy` | Deposit |
+| `sell`, `donate`, `dividend` | Withdrawal |
+| `drip` | Not a cash flow; counts as growth |
+| I-bond purchase (`assets.json`) | Deposit of `purchaseValue` on `purchaseDate` |
+
+Retirement accounts have their own rows; see [Retirement return metrics](retirement.md#return-metrics).
 
 ## Wash Sales
 
